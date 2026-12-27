@@ -96,4 +96,47 @@ class ColdOnRampAndProofTest {
         assertEquals("Cold SOL", parsedSol.label)
         assertEquals("OnRamp", parsedSol.memo)
     }
+
+    @Test
+    fun coldOffRampPayloadEncodeDecodeAndEd25519ProofVerification() {
+        val seed = Bip39.mnemonicToSeed(testMnemonic)
+        val btc = BitcoinSigner.deriveAccountIdentity(seed)
+        val solKp = SolanaKeypair.deriveFromSeed(seed, 0)
+
+        val unsignedSell = AirGapProtocol.ColdOffRampRequestPayload(
+            vaultLabel = "Aegis Cold Vault #1",
+            btcMasterFingerprint = btc.masterFingerprintHex,
+            btcAddress = btc.receiveAddress0,
+            btcDerivationPath = "m/84'/0'/0'/0/0",
+            solanaAddress = solKp.addressBase58,
+            solanaDerivationPath = "m/44'/501'/0'/0'",
+            sellAsset = "BTC",
+            sellAmountCrypto = "0.01",
+            fiatCurrency = "USD",
+            fiatAmountTarget = "900.00",
+            offRampMode = "FIAT_OFFRAMP_PROVIDER",
+            preferredProviderKey = "transak"
+        )
+        val sig = SolanaKeypair.signMessage(
+            AirGapProtocol.canonicalOffRampMessageBytes(unsignedSell),
+            solKp.privateSeed32
+        )
+        val signedSell = unsignedSell.copy(ed25519ProofSignatureBase58 = Base58.encode(sig))
+        assertTrue(AirGapProtocol.verifyColdOffRampProof(signedSell))
+
+        val qr = AirGapProtocol.encodeColdOffRamp(signedSell)
+        val decodedQr = AirGapProtocol.decodeText(qr) as AirGapProtocol.DecodedPayload.ColdOffRampRequest
+        assertEquals(signedSell, decodedQr.data)
+        assertTrue(AirGapProtocol.verifyColdOffRampProof(decodedQr.data))
+
+        val fileJson = AirGapProtocol.json.encodeToString(
+            AirGapProtocol.ColdOffRampRequestPayload.serializer(),
+            signedSell
+        )
+        val decodedFile = AirGapProtocol.decodeText(fileJson) as AirGapProtocol.DecodedPayload.ColdOffRampRequest
+        assertEquals(signedSell, decodedFile.data)
+
+        // Tampering with sell amount invalidates proof
+        assertFalse(AirGapProtocol.verifyColdOffRampProof(signedSell.copy(sellAmountCrypto = "9.99")))
+    }
 }

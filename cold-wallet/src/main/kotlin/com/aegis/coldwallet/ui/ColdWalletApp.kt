@@ -250,6 +250,24 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                             saveFileLauncher.launch(gen.suggestedFileName)
                         },
                         onClearGeneratedOnRamp = { viewModel.clearGeneratedOnRamp() },
+                        onGenerateColdOffRamp = { btcIdx, solIdx, asset, cryptoAmt, fiatCur, fiatTarget, mode, provider, pinOpt ->
+                            viewModel.generateColdOffRampRequest(
+                                btcIndex = btcIdx,
+                                solAccountIndex = solIdx,
+                                sellAsset = asset,
+                                sellAmountCrypto = cryptoAmt,
+                                fiatCurrency = fiatCur,
+                                fiatAmountTarget = fiatTarget,
+                                offRampMode = mode,
+                                preferredProviderKey = provider,
+                                pinToAuthenticateOptional = pinOpt
+                            )
+                        },
+                        onExportOffRampFile = { gen ->
+                            pendingSaveBytes = gen.fileJsonBytes
+                            saveFileLauncher.launch(gen.suggestedFileName)
+                        },
+                        onClearGeneratedOffRamp = { viewModel.clearGeneratedOffRamp() },
                         onCopy = { label, text -> copyColdAddress(context, label, text) }
                     )
                     ColdTab.PAIR_KEYS -> ColdPairAndKeysTab(
@@ -276,6 +294,7 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                     )
                     ColdTab.SECURITY -> ColdSecurityTab(
                         state = state,
+                        onSavePayMeGatePrefs = { key, email -> viewModel.savePayMeGatePrefs(key, email) },
                         onRevealSeed = { pin -> viewModel.revealMnemonic(pin) },
                         onHideSeed = { viewModel.hideMnemonic() },
                         onWipeVault = { viewModel.wipeColdVault() }
@@ -1084,12 +1103,17 @@ private fun ColdPairAndKeysTab(
 @Composable
 private fun ColdSecurityTab(
     state: ColdWalletUiState,
+    onSavePayMeGatePrefs: (String, String) -> Unit,
     onRevealSeed: (String) -> Unit,
     onHideSeed: () -> Unit,
     onWipeVault: () -> Unit
 ) {
+    val ctx = LocalContext.current
     var pin by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
+    var pmgApiKey by remember(state.payMeGatePrefs.apiKey) { mutableStateOf(state.payMeGatePrefs.apiKey) }
+    var pmgEmail by remember(state.payMeGatePrefs.receiptEmail) { mutableStateOf(state.payMeGatePrefs.receiptEmail) }
+    var showApiKeyQr by remember { mutableStateOf(false) }
 
     SectionCard(borderColor = AegisColors.ColdCyan) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1106,6 +1130,73 @@ private fun ColdSecurityTab(
             KeyValueRow("Cloud Auto-Backup", "DISABLED (allowBackup=false)", valueColor = AegisColors.SuccessGreen)
             KeyValueRow("Vault Encryption", "Keystore + PBKDF2-SHA256 + AES-256-GCM", valueColor = AegisColors.ColdCyan)
             KeyValueRow("QR Engine", "100% Offline CameraX + ZXing (Zero Play Services)", valueColor = AegisColors.ColdCyan)
+        }
+    }
+
+    // Local Offline PayMeGate API Key Vault (stored only on this device; optional QR sync to Hot Wallet)
+    SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("PayMeGate API Key (Offline Vault)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                StatusPill(
+                    text = if (state.payMeGatePrefs.apiKey.isNotBlank()) "SAVED" else "NOT SET",
+                    color = if (state.payMeGatePrefs.apiKey.isNotBlank()) AegisColors.SuccessGreen else AegisColors.WarningAmber
+                )
+            }
+            Text(
+                text = "Store your PayMeGate X-API-Key locally offline inside Cold Vault (zero internet access). You can display a screenshot-blocked sync QR to transfer it to Aegis Hot Wallet when needed.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AegisColors.TextSecondary
+            )
+            OutlinedTextField(
+                value = pmgApiKey,
+                onValueChange = { pmgApiKey = it },
+                label = { Text("PayMeGate X-API-Key (pmg_live_...)") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = pmgEmail,
+                onValueChange = { pmgEmail = it },
+                label = { Text("Default PayMeGate Receipt Email (optional)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onSavePayMeGatePrefs(pmgApiKey, pmgEmail) },
+                    modifier = Modifier.weight(1.2f)
+                ) { Text("Save API Key") }
+                if (state.payMeGatePrefs.apiKey.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = { showApiKeyQr = !showApiKeyQr },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(if (showApiKeyQr) "Hide QR" else "Sync QR") }
+                }
+            }
+            if (showApiKeyQr && state.payMeGatePrefs.apiKey.isNotBlank()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Scan in Aegis Hot Wallet → Vault → Settings (or Ramp Scanner)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AegisColors.WarningAmber
+                    )
+                    StaticQrImage(content = "AEGIS-PMGKEY:${state.payMeGatePrefs.apiKey.trim()}")
+                    OutlinedButton(onClick = { copyColdAddress(ctx, "PayMeGate API Key", state.payMeGatePrefs.apiKey) }) {
+                        Text("Copy API Key")
+                    }
+                }
+            }
         }
     }
 

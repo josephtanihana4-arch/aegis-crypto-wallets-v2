@@ -1,9 +1,10 @@
 package com.aegis.hotwallet.ui
 
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Refresh
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.aegis.hotwallet.network.PayMeGateOrderRecord
+import com.aegis.wallet.core.airgap.PaymentUriParser
 import com.aegis.wallet.ui.components.StatusPill
 import com.aegis.wallet.ui.theme.AegisColors
 
@@ -59,9 +62,13 @@ import com.aegis.wallet.ui.theme.AegisColors
 @Composable
 fun PayMeGateWebCheckoutOverlay(
     checkout: ActiveWebCheckout,
+    btcWalletAddress: String,
+    solWalletAddress: String,
+    isColdVaultTarget: Boolean,
     isRefreshingStatus: Boolean,
     onRefreshOrderStatus: (PayMeGateOrderRecord) -> Unit,
-    onCopyUrl: (String, String) -> Unit,
+    onQuickSendToWallet: (CryptoAsset, String?) -> Unit,
+    onCopyText: (String, String) -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -89,13 +96,29 @@ fun PayMeGateWebCheckoutOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(AegisColors.SurfaceDark)
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onClose) {
                     Icon(Icons.Default.Close, contentDescription = "Close Checkout", tint = AegisColors.TextPrimary)
                 }
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusPill(
+                            text = checkout.modeBadge,
+                            color = when (checkout.modeBadge) {
+                                "OFF-RAMP SELL" -> AegisColors.BitcoinOrange
+                                "CRYPTO PAY" -> AegisColors.SolanaPurple
+                                else -> AegisColors.SolanaMint
+                            }
+                        )
+                        if (isColdVaultTarget) {
+                            StatusPill("COLD", AegisColors.ColdCyan)
+                        }
+                    }
                     Text(
                         text = checkout.title,
                         style = MaterialTheme.typography.titleSmall,
@@ -107,7 +130,7 @@ fun PayMeGateWebCheckoutOverlay(
                     Text(
                         text = checkout.subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = AegisColors.SolanaMint,
+                        color = AegisColors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -115,11 +138,45 @@ fun PayMeGateWebCheckoutOverlay(
                 IconButton(onClick = { webViewRef?.reload() }) {
                     Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = AegisColors.TextSecondary)
                 }
-                IconButton(onClick = { onCopyUrl("PayMeGate Checkout Link", currentUrl) }) {
+                IconButton(onClick = { onCopyText("Checkout Link", currentUrl) }) {
                     Icon(Icons.Default.ContentCopy, contentDescription = "Copy Link", tint = AegisColors.TextSecondary)
                 }
                 IconButton(onClick = { openExternalUrl(context, currentUrl) }) {
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in Browser", tint = AegisColors.SolanaMint)
+                }
+            }
+
+            // 1-Tap Wallet Address Quick-Copy Bar inside WebView (for pasting wallet/refund addresses)
+            if (btcWalletAddress.isNotBlank() || solWalletAddress.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(AegisColors.CardDark)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isColdVaultTarget) "Cold Addr:" else "My Addr:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isColdVaultTarget) AegisColors.ColdCyan else AegisColors.TextMuted
+                    )
+                    if (btcWalletAddress.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { onCopyText("BTC Address", btcWalletAddress) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Copy BTC", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (solWalletAddress.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { onCopyText("SOL Address", solWalletAddress) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Copy SOL", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
 
@@ -134,7 +191,7 @@ fun PayMeGateWebCheckoutOverlay(
                 )
             }
 
-            // Live PayMeGate Hosted Checkout / On-Ramp WebView
+            // Live Hosted On-Ramp / Crypto Payment / Off-Ramp Sell WebView
             AndroidView(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -144,13 +201,12 @@ fun PayMeGateWebCheckoutOverlay(
                         setBackgroundColor(android.graphics.Color.parseColor("#0B0E14"))
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
                         settings.javaScriptCanOpenWindowsAutomatically = true
                         settings.setSupportMultipleWindows(false)
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                        settings.userAgentString = settings.userAgentString + " AegisHotWallet/1.3"
+                        settings.userAgentString = settings.userAgentString + " AegisHotWallet/1.5"
 
                         val cm = CookieManager.getInstance()
                         cm.setAcceptCookie(true)
@@ -182,7 +238,16 @@ fun PayMeGateWebCheckoutOverlay(
                                 if (scheme == "https" || scheme == "http") {
                                     return false
                                 }
-                                // Hand off external wallet / payment app deep links (bitcoin:, solana:, cashapp:, intent:, etc.)
+                                // Intercept bitcoin: / solana: payment URIs right into Aegis Send Tab!
+                                if (scheme == "bitcoin" || scheme == "solana") {
+                                    val parsed = runCatching { PaymentUriParser.parse(target.toString()) }.getOrNull()
+                                    if (parsed != null) {
+                                        val asset = if (parsed.asset == PaymentUriParser.DetectedAsset.BTC) CryptoAsset.BTC else CryptoAsset.SOL
+                                        onQuickSendToWallet(asset, parsed.address)
+                                        return true
+                                    }
+                                }
+                                // Hand off other external payment app deep links (cashapp:, venmo:, intent:, etc.)
                                 runCatching {
                                     val intent = if (scheme == "intent") {
                                         Intent.parseUri(target.toString(), Intent.URI_INTENT_SCHEME)
@@ -193,7 +258,7 @@ fun PayMeGateWebCheckoutOverlay(
                                 }.onFailure {
                                     Toast.makeText(
                                         ctx,
-                                        "No app installed for $scheme:// link — try Open in Chrome",
+                                        "No app installed for $scheme:// — tap Open in Browser",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }
@@ -211,7 +276,7 @@ fun PayMeGateWebCheckoutOverlay(
 
             HorizontalDivider(color = AegisColors.BorderSubtle)
 
-            // Bottom Action Bar (Direct On-Ramp Provider / Live Order Status / Chrome Handoff)
+            // Bottom Action Bar (Quick Send from Wallet / Direct Provider / Live Status / Browser)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -245,6 +310,29 @@ fun PayMeGateWebCheckoutOverlay(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    checkout.quickSendAsset?.let { asset ->
+                        Button(
+                            onClick = {
+                                val clipText = readClipboardText(context)
+                                val parsed = clipText?.let { runCatching { PaymentUriParser.parse(it) }.getOrNull() }
+                                val detectedAsset = when (parsed?.asset) {
+                                    PaymentUriParser.DetectedAsset.BTC -> CryptoAsset.BTC
+                                    PaymentUriParser.DetectedAsset.SOL -> CryptoAsset.SOL
+                                    null -> asset
+                                }
+                                onQuickSendToWallet(detectedAsset, parsed?.address)
+                            },
+                            modifier = Modifier.weight(1.25f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AegisColors.BitcoinOrange,
+                                contentColor = Color(0xFF1F0E00)
+                            )
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Send ${asset.name} →", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                     if (!checkout.directProviderUrl.isNullOrBlank() && currentUrl != checkout.directProviderUrl) {
                         Button(
                             onClick = {
@@ -257,7 +345,7 @@ fun PayMeGateWebCheckoutOverlay(
                                 contentColor = Color.White
                             )
                         ) {
-                            Text("Direct On-Ramp Page", style = MaterialTheme.typography.labelSmall)
+                            Text("Direct Provider", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                     OutlinedButton(
@@ -265,11 +353,18 @@ fun PayMeGateWebCheckoutOverlay(
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Open in Browser", style = MaterialTheme.typography.labelSmall)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Browser", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
         }
     }
+}
+
+private fun readClipboardText(context: Context): String? {
+    return runCatching {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    }.getOrNull()
 }

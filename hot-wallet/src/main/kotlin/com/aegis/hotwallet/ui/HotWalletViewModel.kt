@@ -11,7 +11,9 @@ import com.aegis.hotwallet.data.SavedAddress
 import com.aegis.hotwallet.network.BitcoinMainnetApi
 import com.aegis.hotwallet.network.BitcoinMempoolScanResult
 import com.aegis.hotwallet.network.BitcoinTxRecord
+import com.aegis.hotwallet.network.LiveOffRampProvider
 import com.aegis.hotwallet.network.LiveSpotPrices
+import com.aegis.hotwallet.network.OffRampCatalog
 import com.aegis.hotwallet.network.PayMeGateApi
 import com.aegis.hotwallet.network.PayMeGateOrderRecord
 import com.aegis.hotwallet.network.PayMeGatePaymentMethod
@@ -74,11 +76,18 @@ data class ActiveWebCheckout(
     val subtitle: String,
     val url: String,
     val directProviderUrl: String? = null,
-    val relatedOrder: PayMeGateOrderRecord? = null
+    val relatedOrder: PayMeGateOrderRecord? = null,
+    val modeBadge: String = "ON-RAMP",
+    val quickSendAsset: CryptoAsset? = null
 )
 
 data class IncomingColdOnRamp(
     val request: AirGapProtocol.ColdOnRampRequestPayload,
+    val signatureVerified: Boolean
+)
+
+data class IncomingColdOffRamp(
+    val request: AirGapProtocol.ColdOffRampRequestPayload,
     val signatureVerified: Boolean
 )
 
@@ -108,7 +117,7 @@ data class HotWalletUiState(
     val btcMempoolScan: BitcoinMempoolScanResult? = null,
     val solanaScan: SolanaAddressScanResult? = null,
 
-    // Live PayMeGate API, Fiat On-Ramp Services & Hosted BTC/SOL Payment Pages
+    // Live PayMeGate API, Fiat On-Ramp, Off-Ramp Sell & Hosted BTC/SOL Payment Pages
     val isLoadingPayMeGate: Boolean = false,
     val payMeGateHealthy: Boolean? = null,
     val payMeGateWallet: PayMeGateWalletConfig? = null,
@@ -120,6 +129,9 @@ data class HotWalletUiState(
     val showPaymentChoiceModal: Boolean = false,
     val preselectedProviderKey: String? = null,
     val incomingColdOnRamp: IncomingColdOnRamp? = null,
+    val showSellOffRampModal: Boolean = false,
+    val preselectedOffRampProviderKey: String? = null,
+    val incomingColdOffRamp: IncomingColdOffRamp? = null,
 
     // Live Mainnet market & chain state
     val isRefreshing: Boolean = false,
@@ -216,8 +228,18 @@ data class HotWalletUiState(
     val isColdVaultOnRampTarget: Boolean
         get() = incomingColdOnRamp != null || activeMode == ActiveWalletMode.COLD_WATCH_ONLY
 
+    val isColdVaultOffRampSource: Boolean
+        get() = incomingColdOffRamp != null || activeMode == ActiveWalletMode.COLD_WATCH_ONLY
+
+    val effectiveOffRampBtcAddress: String
+        get() = incomingColdOffRamp?.request?.btcAddress?.takeIf { it.isNotBlank() } ?: effectiveOnRampBtcAddress
+
+    val effectiveOffRampSolAddress: String
+        get() = incomingColdOffRamp?.request?.solanaAddress?.takeIf { it.isNotBlank() } ?: effectiveOnRampSolAddress
+
     val effectiveOnRampVaultLabel: String
         get() = incomingColdOnRamp?.request?.vaultLabel?.takeIf { it.isNotBlank() }
+            ?: incomingColdOffRamp?.request?.vaultLabel?.takeIf { it.isNotBlank() }
             ?: if (activeMode == ActiveWalletMode.COLD_WATCH_ONLY) (pairedColdVault?.label ?: "Cold Vault") else "Hot Wallet"
 }
 
@@ -1020,12 +1042,119 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         _state.update { it.copy(incomingColdOnRamp = null) }
     }
 
+    fun openSellOffRampPopup(preselectedProviderKey: String? = null) {
+        _state.update {
+            it.copy(
+                showSellOffRampModal = true,
+                preselectedOffRampProviderKey = preselectedProviderKey
+            )
+        }
+    }
+
+    fun dismissSellOffRampPopup() {
+        _state.update { it.copy(showSellOffRampModal = false, preselectedOffRampProviderKey = null) }
+    }
+
+    fun launchFiatOffRampWebView(
+        provider: LiveOffRampProvider,
+        asset: CryptoAsset,
+        cryptoAmount: String,
+        fiatCurrency: String
+    ) {
+        val s = _state.value
+        val refundAddr = if (asset == CryptoAsset.BTC) s.effectiveOffRampBtcAddress else s.effectiveOffRampSolAddress
+        val sellUrl = OffRampCatalog.buildSellUrl(
+            providerKey = provider.key,
+            assetCode = asset.name,
+            fiatCurrency = fiatCurrency,
+            cryptoAmount = cryptoAmount,
+            refundWalletAddress = refundAddr
+        )
+        val sourcePrefix = if (s.isColdVaultOffRampSource) "Cold Vault • " else ""
+        _state.update {
+            it.copy(
+                showSellOffRampModal = false,
+                preselectedOffRampProviderKey = null,
+                activeWebCheckout = ActiveWebCheckout(
+                    title = "${sourcePrefix}${provider.displayName} (${asset.name} → $fiatCurrency)",
+                    subtitle = provider.payoutRails,
+                    url = sellUrl,
+                    modeBadge = "OFF-RAMP SELL",
+                    quickSendAsset = asset
+                ),
+                statusBanner = "Opened live ${provider.displayName} Off-Ramp WebView. Copy the provider's ${asset.name} deposit address & tap 'Send ${asset.name} →'!"
+            )
+        }
+    }
+
+    fun importColdOffRampRequest(rawText: String, onOpenOffRampTab: () -> Unit = {}) {
+        runCatching {
+            val decoded = AirGapProtocol.decodeText(rawText)
+            val req = (decoded as? AirGapProtocol.DecodedPayload.ColdOffRampRequest)?.data
+                ?: throw IllegalArgumentException("Expected a Cold Vault Off-Ramp QR (AEGIS-OFFRAMP:) or .offramp.json file")
+            require(BitcoinAddress.isValidMainnetAddress(req.btcAddress)) {
+                "Invalid Bitcoin Mainnet address in Cold Off-Ramp QR"
+            }
+            require(SolanaKeypair.isValidSolanaAddress(req.solanaAddress)) {
+                "Invalid Solana Mainnet address in Cold Off-Ramp QR"
+            }
+            val hasSig = req.ed25519ProofSignatureBase58.isNotBlank()
+            val sigVerified = AirGapProtocol.verifyColdOffRampProof(req)
+            if (hasSig && !sigVerified) {
+                throw SecurityException("Cold Vault Ed25519 Off-Ramp proof FAILED verification — payload may have been tampered with!")
+            }
+            IncomingColdOffRamp(request = req, signatureVerified = sigVerified)
+        }.onSuccess { incoming ->
+            val req = incoming.request
+            _state.update {
+                it.copy(
+                    incomingColdOffRamp = incoming,
+                    showSellOffRampModal = true,
+                    preselectedOffRampProviderKey = req.preferredProviderKey.takeIf { k -> k.isNotBlank() },
+                    errorMessage = null,
+                    statusBanner = if (incoming.signatureVerified) {
+                        "Verified Ed25519-signed Cold Vault Sell request from '${req.vaultLabel}'!"
+                    } else {
+                        "Loaded Cold Vault Off-Ramp Sell request from '${req.vaultLabel}'."
+                    }
+                )
+            }
+            onOpenOffRampTab()
+        }.onFailure { err ->
+            _state.update { it.copy(errorMessage = err.message ?: "Failed to import Cold Vault Off-Ramp request") }
+        }
+    }
+
+    fun clearIncomingColdOffRamp() {
+        _state.update { it.copy(incomingColdOffRamp = null) }
+    }
+
+    fun importPayMeGateApiKeyFromQr(rawText: String) {
+        val cleaned = rawText.trim().removePrefix("AEGIS-PMGKEY:").trim()
+        if (cleaned.length < 12) {
+            _state.update { it.copy(errorMessage = "Scanned PayMeGate API key is too short or invalid") }
+            return
+        }
+        val updated = _state.value.settings.copy(payMeGateApiKey = cleaned)
+        repo.saveSettings(updated)
+        _state.update {
+            it.copy(
+                settings = updated,
+                errorMessage = null,
+                statusBanner = "Imported PayMeGate API Key securely onto this device! Connecting to PayMeGate..."
+            )
+        }
+        refreshPayMeGate(true)
+    }
+
     fun openInAppCheckout(
         title: String,
         subtitle: String,
         url: String,
         directProviderUrl: String? = null,
-        relatedOrder: PayMeGateOrderRecord? = null
+        relatedOrder: PayMeGateOrderRecord? = null,
+        modeBadge: String = "ON-RAMP",
+        quickSendAsset: CryptoAsset? = null
     ) {
         if (url.isBlank()) return
         _state.update {
@@ -1035,7 +1164,9 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     subtitle = subtitle,
                     url = url,
                     directProviderUrl = directProviderUrl?.takeIf { link -> link.isNotBlank() },
-                    relatedOrder = relatedOrder
+                    relatedOrder = relatedOrder,
+                    modeBadge = modeBadge,
+                    quickSendAsset = quickSendAsset
                 )
             )
         }
@@ -1177,6 +1308,8 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                 } else {
                     "${destPrefix}PayMeGate Live Checkout"
                 }
+                val isCryptoPay = order.paymentMethodsKeys == listOf("crypto") || order.paymentMethodsKeys == listOf("*")
+                val badge = if (order.paymentMethodsKeys == listOf("crypto")) "CRYPTO PAY" else "ON-RAMP"
                 _state.update { st ->
                     st.copy(
                         isLoadingPayMeGate = false,
@@ -1185,13 +1318,17 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                         activeCheckoutOrder = order,
                         showPaymentChoiceModal = false,
                         preselectedProviderKey = null,
+                        showSellOffRampModal = false,
+                        preselectedOffRampProviderKey = null,
                         activeWebCheckout = if (openWebViewImmediately && order.checkoutUrl.isNotBlank()) {
                             ActiveWebCheckout(
                                 title = checkoutTitle,
                                 subtitle = "${order.amount} ${order.currency} • Order ${order.orderUUID.take(8)}…",
                                 url = order.checkoutUrl,
                                 directProviderUrl = directUrl,
-                                relatedOrder = order
+                                relatedOrder = order,
+                                modeBadge = badge,
+                                quickSendAsset = if (isCryptoPay) targetAsset else null
                             )
                         } else {
                             st.activeWebCheckout
@@ -1257,7 +1394,9 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                             ActiveWebCheckout(
                                 title = page.name,
                                 subtitle = "Hosted PayMeGate Page (${page.amount} ${page.currency}) • $acceptedNetworksLabel",
-                                url = page.checkoutUrl
+                                url = page.checkoutUrl,
+                                modeBadge = "HOSTED PAGE",
+                                quickSendAsset = CryptoAsset.SOL
                             )
                         } else {
                             st.activeWebCheckout

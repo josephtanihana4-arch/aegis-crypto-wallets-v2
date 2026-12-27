@@ -51,6 +51,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aegis.hotwallet.network.LiveOffRampProvider
+import com.aegis.hotwallet.network.OffRampCatalog
 import com.aegis.hotwallet.network.PayMeGateOrderRecord
 import com.aegis.hotwallet.network.PayMeGatePaymentMethod
 import com.aegis.hotwallet.network.PayMeGateProductPage
@@ -63,6 +65,7 @@ import com.aegis.wallet.ui.theme.AegisColors
 
 enum class BuySubTab {
     ON_RAMP_SERVICES,
+    OFF_RAMP_SELL,
     PAYMENT_PAGES
 }
 
@@ -81,7 +84,9 @@ fun BuyOnRampTab(
     onSyncMyWallets: () -> Unit,
     onScanColdOnRampQr: () -> Unit,
     onClearColdOnRamp: () -> Unit,
+    onClearColdOffRamp: () -> Unit,
     onOpenPaymentChoicePopup: (String?) -> Unit,
+    onOpenSellOffRampPopup: (String?) -> Unit,
     onOpenInAppCheckout: (String, String, String, String?, PayMeGateOrderRecord?) -> Unit,
     onCreatePaymentPage: (
         name: String,
@@ -100,7 +105,6 @@ fun BuyOnRampTab(
     onOpenSettings: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
-    val context = LocalContext.current
     val hasApiKey = state.settings.payMeGateApiKey.isNotBlank()
     val fiatMethods = state.fiatOnRampMethods
     val btcConfigured = !state.payMeGateWallet?.btcWallet.isNullOrBlank()
@@ -112,7 +116,7 @@ fun BuyOnRampTab(
         }
     }
 
-    // ---- Top PayMeGate Live Status & Quick Launcher Card ----
+    // ---- Top PayMeGate On-Ramp & Off-Ramp Status & Quick Launcher Card ----
     SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -122,13 +126,13 @@ fun BuyOnRampTab(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "PayMeGate On-Ramp & Pages",
+                        text = "On-Ramp, Off-Ramp & Pages",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = AegisColors.TextPrimary
                     )
                     Text(
-                        text = "Live Fiat On-Ramp Services + Hosted Solana (SOL) & Bitcoin (BTC) Payment Pages (Hot & Cold Vault)",
+                        text = "PayMeGate Fiat/Crypto On-Ramp WebView + Live Off-Ramp Sell WebView + Hosted BTC/SOL Pages",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.TextSecondary
                     )
@@ -145,37 +149,45 @@ fun BuyOnRampTab(
                 }
             }
 
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                StatusPill(
+                    text = when {
+                        !hasApiKey -> "PAYMEGATE KEY NEEDED"
+                        state.payMeGateHealthy == true -> "API LIVE (v1)"
+                        state.payMeGateHealthy == false -> "OFFLINE"
+                        else -> "CONNECTING..."
+                    },
+                    color = when {
+                        !hasApiKey -> AegisColors.WarningAmber
+                        state.payMeGateHealthy == true -> AegisColors.SuccessGreen
+                        state.payMeGateHealthy == false -> AegisColors.DangerRed
+                        else -> AegisColors.WarningAmber
+                    }
+                )
+                StatusPill("${OffRampCatalog.providers.size} SELL OFF-RAMPS", AegisColors.BitcoinOrange)
+                if (hasApiKey) {
+                    StatusPill("${fiatMethods.size} ON-RAMPS", AegisColors.SolanaMint)
+                }
+            }
+
             if (!hasApiKey) {
                 Text(
-                    text = "Enter your live PayMeGate X-API-Key in Vault → Settings (stored locally on your device only) to activate Fiat On-Ramps and Hosted BTC/SOL Payment Pages.",
+                    text = "Paste your live PayMeGate X-API-Key in Vault → Settings (or scan a Cold Vault API Key QR below) to enable PayMeGate On-Ramp & BTC/SOL Pages. Live Fiat Off-Ramp Sell providers work immediately!",
                     style = MaterialTheme.typography.bodySmall,
                     color = AegisColors.WarningAmber
                 )
-                Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-                    Text("Configure PayMeGate API Key")
-                }
-                return@Column
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                StatusPill(
-                    text = when (state.payMeGateHealthy) {
-                        true -> "API LIVE (v1)"
-                        false -> "OFFLINE"
-                        null -> "CONNECTING..."
-                    },
-                    color = when (state.payMeGateHealthy) {
-                        true -> AegisColors.SuccessGreen
-                        false -> AegisColors.DangerRed
-                        null -> AegisColors.WarningAmber
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onOpenSettings, modifier = Modifier.weight(1.1f)) {
+                        Text("Set API Key", style = MaterialTheme.typography.labelSmall)
                     }
-                )
-                StatusPill("${fiatMethods.size} FIAT ON-RAMPS", AegisColors.SolanaMint)
-                StatusPill("${state.payMeGatePages.size} PAGES", AegisColors.BitcoinOrange)
+                    OutlinedButton(onClick = onScanColdOnRampQr, modifier = Modifier.weight(1f)) {
+                        Text("Scan Key / Ramp QR", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
             }
 
-            // Air-Gapped Cold Vault Destination Card when paired or scanned from Cold Vault On-Ramp QR
-            if (state.isColdVaultOnRampTarget) {
+            // Air-Gapped Cold Vault Destination / Source Banner
+            if (state.isColdVaultOnRampTarget || state.isColdVaultOffRampSource) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -191,25 +203,25 @@ fun BuyOnRampTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StatusPill("COLD VAULT ON-RAMP TARGET", AegisColors.ColdCyan)
-                            if (state.incomingColdOnRamp?.signatureVerified == true) {
+                            StatusPill("AIR-GAPPED COLD VAULT", AegisColors.ColdCyan)
+                            if (state.incomingColdOnRamp?.signatureVerified == true || state.incomingColdOffRamp?.signatureVerified == true) {
                                 StatusPill("ED25519 VERIFIED", AegisColors.SuccessGreen)
                             }
                         }
-                        if (state.incomingColdOnRamp != null) {
-                            OutlinedButton(onClick = onClearColdOnRamp) {
+                        if (state.incomingColdOnRamp != null || state.incomingColdOffRamp != null) {
+                            OutlinedButton(onClick = { onClearColdOnRamp(); onClearColdOffRamp() }) {
                                 Text("Reset", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
                     Text(
-                        text = "Settling to Air-Gapped Cold Vault: ${state.effectiveOnRampVaultLabel}",
+                        text = "Cold Vault: ${state.effectiveOnRampVaultLabel}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = AegisColors.TextPrimary
                     )
                     Text(
-                        text = "BTC: ${Formatters.shortenAddress(state.effectiveOnRampBtcAddress, 10, 8)} • SOL: ${Formatters.shortenAddress(state.effectiveOnRampSolAddress, 8, 6)}",
+                        text = "BTC: ${Formatters.shortenAddress(state.effectiveOffRampBtcAddress, 10, 8)} • SOL: ${Formatters.shortenAddress(state.effectiveOffRampSolAddress, 8, 6)}",
                         style = MaterialTheme.typography.labelSmall,
                         fontFamily = FontFamily.Monospace,
                         color = AegisColors.ColdCyan
@@ -217,11 +229,13 @@ fun BuyOnRampTab(
                 }
             }
 
-            // Hero Action Bar: Immediate Payment Choice Popup + BTC/SOL Page Creator + Cold Vault On-Ramp Scanner
+            // Hero Action Bar: Buy / Crypto WebView + Sell / Off-Ramp Popup + Cold Vault QR Scanner
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
-                    onClick = { onOpenPaymentChoicePopup(null) },
-                    modifier = Modifier.weight(1.25f),
+                    onClick = {
+                        if (hasApiKey) onOpenPaymentChoicePopup(null) else onOpenSettings()
+                    },
+                    modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AegisColors.SolanaMint,
                         contentColor = Color(0xFF041A13)
@@ -229,15 +243,17 @@ fun BuyOnRampTab(
                 ) {
                     Icon(Icons.Default.CreditCard, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Choose Payment", fontWeight = FontWeight.Bold)
+                    Text("Buy / Crypto", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                 }
-                OutlinedButton(
-                    onClick = { onSelectSubTab(BuySubTab.PAYMENT_PAGES) },
-                    modifier = Modifier.weight(1f)
+                Button(
+                    onClick = { onOpenSellOffRampPopup(null) },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AegisColors.BitcoinOrange,
+                        contentColor = Color(0xFF1F0E00)
+                    )
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("BTC/SOL Page")
+                    Text("Sell / Off-Ramp", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                 }
             }
             OutlinedButton(
@@ -247,11 +263,11 @@ fun BuyOnRampTab(
             ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Scan Air-Gapped Cold Vault On-Ramp QR / File")
+                Text("Scan Cold Vault Buy / Sell / API Key QR")
             }
 
             // Missing BTC or SOL Payout Wallet Alert on PayMeGate
-            if (state.payMeGateWallet != null && (!btcConfigured || !solConfigured)) {
+            if (hasApiKey && state.payMeGateWallet != null && (!btcConfigured || !solConfigured)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -293,55 +309,92 @@ fun BuyOnRampTab(
         }
     }
 
-    if (!hasApiKey) return
-
-    // ---- 2-Tab Switcher: Fiat On-Ramp Services | BTC & SOL Payment Pages ----
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // ---- 3-Tab Switcher: On-Ramp (Buy) | Off-Ramp (Sell) | BTC & SOL Pages ----
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         BuySegmentTab(
-            label = "On-Ramp Services (${fiatMethods.size})",
+            label = "On-Ramp",
             selected = activeSubTab == BuySubTab.ON_RAMP_SERVICES,
             accent = AegisColors.SolanaMint,
             onClick = { onSelectSubTab(BuySubTab.ON_RAMP_SERVICES) },
             modifier = Modifier.weight(1f)
         )
         BuySegmentTab(
-            label = "BTC & SOL Pages (${state.payMeGatePages.size})",
-            selected = activeSubTab == BuySubTab.PAYMENT_PAGES,
+            label = "Off-Ramp Sell",
+            selected = activeSubTab == BuySubTab.OFF_RAMP_SELL,
             accent = AegisColors.BitcoinOrange,
+            onClick = { onSelectSubTab(BuySubTab.OFF_RAMP_SELL) },
+            modifier = Modifier.weight(1f)
+        )
+        BuySegmentTab(
+            label = "Pages (${state.payMeGatePages.size})",
+            selected = activeSubTab == BuySubTab.PAYMENT_PAGES,
+            accent = AegisColors.SolanaPurple,
             onClick = { onSelectSubTab(BuySubTab.PAYMENT_PAGES) },
             modifier = Modifier.weight(1f)
         )
     }
 
-    if (activeSubTab == BuySubTab.ON_RAMP_SERVICES) {
-        OnRampServicesSection(
-            state = state,
-            fiatMethods = fiatMethods,
-            btcConfigured = btcConfigured,
-            solConfigured = solConfigured,
-            onRefreshPayMeGate = onRefreshPayMeGate,
-            onSyncMyWallets = onSyncMyWallets,
-            onOpenPaymentChoicePopup = onOpenPaymentChoicePopup,
-            onOpenInAppCheckout = onOpenInAppCheckout,
-            onRefreshOrder = onRefreshOrder,
-            onCancelOrder = onCancelOrder,
-            onDismissActiveOrder = onDismissActiveOrder,
-            onCopy = onCopy
-        )
-    } else {
-        BtcSolPaymentPagesSection(
-            state = state,
-            fiatMethods = fiatMethods,
-            btcConfigured = btcConfigured,
-            solConfigured = solConfigured,
-            onSyncMyWallets = onSyncMyWallets,
-            onCreatePaymentPage = onCreatePaymentPage,
-            onTogglePageActive = onTogglePageActive,
-            onOpenInAppCheckout = { title, subtitle, url ->
-                onOpenInAppCheckout(title, subtitle, url, null, null)
-            },
-            onCopy = onCopy
-        )
+    when (activeSubTab) {
+        BuySubTab.ON_RAMP_SERVICES -> {
+            if (!hasApiKey) {
+                SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("PayMeGate API Key Required for On-Ramp", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
+                        Text("Add your personal PayMeGate X-API-Key in Vault → Settings (stored locally only) to load your 19 live Fiat On-Ramp providers & Crypto Payment WebView.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open Vault → Settings") }
+                    }
+                }
+            } else {
+                OnRampServicesSection(
+                    state = state,
+                    fiatMethods = fiatMethods,
+                    btcConfigured = btcConfigured,
+                    solConfigured = solConfigured,
+                    onRefreshPayMeGate = onRefreshPayMeGate,
+                    onSyncMyWallets = onSyncMyWallets,
+                    onOpenPaymentChoicePopup = onOpenPaymentChoicePopup,
+                    onOpenInAppCheckout = onOpenInAppCheckout,
+                    onRefreshOrder = onRefreshOrder,
+                    onCancelOrder = onCancelOrder,
+                    onDismissActiveOrder = onDismissActiveOrder,
+                    onCopy = onCopy
+                )
+            }
+        }
+        BuySubTab.OFF_RAMP_SELL -> {
+            OffRampSellSection(
+                state = state,
+                hasApiKey = hasApiKey,
+                onOpenSellOffRampPopup = onOpenSellOffRampPopup,
+                onScanColdOnRampQr = onScanColdOnRampQr,
+                onOpenSettings = onOpenSettings
+            )
+        }
+        BuySubTab.PAYMENT_PAGES -> {
+            if (!hasApiKey) {
+                SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("PayMeGate API Key Required for Hosted Pages", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
+                        Text("Add your personal PayMeGate X-API-Key in Vault → Settings to create & manage live Hosted BTC & SOL Payment Pages.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open Vault → Settings") }
+                    }
+                }
+            } else {
+                BtcSolPaymentPagesSection(
+                    state = state,
+                    fiatMethods = fiatMethods,
+                    btcConfigured = btcConfigured,
+                    solConfigured = solConfigured,
+                    onSyncMyWallets = onSyncMyWallets,
+                    onCreatePaymentPage = onCreatePaymentPage,
+                    onTogglePageActive = onTogglePageActive,
+                    onOpenInAppCheckout = { title, subtitle, url ->
+                        onOpenInAppCheckout(title, subtitle, url, null, null)
+                    },
+                    onCopy = onCopy
+                )
+            }
+        }
     }
 }
 
@@ -1138,6 +1191,180 @@ private fun OnRampServiceCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+@Composable
+private fun OffRampSellSection(
+    state: HotWalletUiState,
+    hasApiKey: Boolean,
+    onOpenSellOffRampPopup: (String?) -> Unit,
+    onScanColdOnRampQr: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    // 1. Live Fiat Off-Ramp Providers (Sell BTC & SOL -> Bank / Card / PayPal inside WebView)
+    SectionCard(borderColor = AegisColors.BitcoinOrange.copy(alpha = 0.7f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Live Off-Ramp Providers (Sell BTC & SOL)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = AegisColors.BitcoinOrange
+                    )
+                    Text(
+                        text = "Tap any provider to choose BTC or SOL amount and open their real Sell WebView directly inside Aegis to cash out to Bank, SEPA, Card, or PayPal.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AegisColors.TextSecondary
+                    )
+                }
+            }
+
+            // 2-Column Live Off-Ramp Provider Grid
+            OffRampCatalog.providers.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    pair.forEach { provider ->
+                        OffRampProviderCard(
+                            provider = provider,
+                            onClick = { onOpenSellOffRampPopup(provider.key) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+
+            Button(
+                onClick = { onOpenSellOffRampPopup(null) },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AegisColors.BitcoinOrange,
+                    contentColor = Color(0xFF1F0E00)
+                )
+            ) {
+                Text("Open Sell Choice Popup (BTC / SOL)", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    // 2. PayMeGate API Crypto Sell / Settlement Checkout Card
+    SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "PayMeGate API Crypto Sell / Settlement",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = AegisColors.TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                StatusPill("POST /v1/orders", AegisColors.SolanaPurple)
+            }
+            Text(
+                text = "PayMeGate's REST API provides Crypto Checkout & Card-to-Crypto On-Ramp (not direct bank off-ramp payouts). Launch a live PayMeGate Crypto Checkout WebView below (30-min locked BTC/SOL quote & order tracking) or use the Bank/Card Off-Ramp providers above.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AegisColors.TextSecondary
+            )
+            if (hasApiKey) {
+                Button(
+                    onClick = { onOpenSellOffRampPopup("paymegate_crypto") },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AegisColors.SolanaPurple,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("Launch PayMeGate Crypto Checkout WebView", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                    Text("Add PayMeGate X-API-Key in Vault → Settings")
+                }
+            }
+        }
+    }
+
+    // 3. Air-Gapped Cold Vault Off-Ramp Sell Guide
+    SectionCard(borderColor = AegisColors.ColdCyan.copy(alpha = 0.55f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            StatusPill("COLD VAULT AIR-GAPPED SELL FLOW", AegisColors.ColdCyan)
+            Text(
+                text = "1. Build a Cold Off-Ramp Sell QR inside Aegis Cold Vault → On-Ramp → Sell / Off-Ramp.\n2. Scan it here to launch the live Off-Ramp WebView with your Cold refund address.\n3. Copy the provider's BTC/SOL deposit address inside the WebView & tap 'Send BTC/SOL →' to build an unsigned PSBT / Solana TX.\n4. Sign offline inside Aegis Cold Vault and broadcast to Mainnet!",
+                style = MaterialTheme.typography.bodySmall,
+                color = AegisColors.TextSecondary
+            )
+            OutlinedButton(
+                onClick = onScanColdOnRampQr,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Scan Cold Vault Off-Ramp Sell QR")
+            }
+        }
+    }
+}
+
+@Composable
+private fun OffRampProviderCard(
+    provider: LiveOffRampProvider,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(AegisColors.CardElevated)
+            .border(1.dp, AegisColors.BitcoinOrange.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = provider.displayName,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = AegisColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "Sell →",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = AegisColors.BitcoinOrange
+            )
+        }
+        Text(
+            text = provider.payoutRails,
+            style = MaterialTheme.typography.labelSmall,
+            color = AegisColors.TextSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "${provider.supportedAssets} • ${provider.badge}",
+            style = MaterialTheme.typography.labelSmall,
+            color = AegisColors.SolanaMint
+        )
     }
 }
 

@@ -9,6 +9,18 @@ Two separate, production-oriented Android applications built with shared, verifi
 | **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing) **and** watch-only companion for the Cold Vault (builds unsigned BTC PSBTs & Solana messages, broadcasts after Cold Vault signs) |
 | **Aegis Cold Vault** | `com.aegis.coldvault` | **NONE** (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` explicitly stripped via `tools:node="remove"` + zero networking dependencies) | Strictly air-gapped offline key generator, dual-encrypted vault, human-readable transaction verifier, and offline QR / file signer |
 
+## What's New in v1.5.0
+
+- **Live Off-Ramp (Sell Crypto to Fiat or PayMeGate Crypto Checkout) in Both Apps**:
+  - **Aegis Hot Wallet (`Ramp → Off-Ramp Sell` & Home `Sell / Off-Ramp` button)**: Interactive **Sell Choice Popup** where users choose **Live Fiat Off-Ramp WebView** (**Transak Sell**, **MoonPay Sell**, **Banxa Sell**, **Ramp Network Sell**, **Guardarian Sell**, **Paybis Sell** — cash out BTC or SOL to Bank/ACH/SEPA/Debit Card/PayPal) **or** **PayMeGate API Crypto Sell / Settlement Checkout** (`POST /v1/orders` with `["crypto"]`).
+  - **Aegis Cold Vault (`On-Ramp → Sell / Off-Ramp` — STILL ZERO `INTERNET` permission!)**: Prepare offline **Air-Gapped Cold Off-Ramp Sell Requests (`AEGIS-OFFRAMP:` QR & `.offramp.json`)** for BTC or SOL targeting your preferred Fiat Off-Ramp provider or PayMeGate Crypto Checkout, with optional **Ed25519 Cold Vault proof signing**. Scan the QR in Hot Wallet to launch the live Sell WebView and sign the resulting deposit transaction back offline via PSBT/SOL QR!
+- **Upgraded Crypto Payment & Off-Ramp In-App WebView (`PayMeGateWebCheckoutOverlay`)**:
+  - Dedicated mode badges (`CRYPTO PAY`, `OFF-RAMP SELL`, `ON-RAMP`, `HOSTED PAGE`) + **1-tap Copy BTC / Copy SOL Address bar** right inside the WebView.
+  - Automatic `bitcoin:` (BIP-21) & `solana:` (Solana Pay) deep-link interception directly into the Send screen, plus a **1-tap `Send BTC/SOL →` button** that detects any copied deposit address from clipboard and jumps straight to Send (auto-switching to Cold Vault Watch-Only PSBT/SOL signing when selling from Cold Vault!).
+- **PayMeGate API Key Management in Both Apps (Zero Embedded Secrets in Public APKs)**:
+  - **Aegis Cold Vault (`Security` tab)**: Store your personal PayMeGate `X-API-Key` & receipt email locally offline and optionally transfer it to Hot Wallet via a `FLAG_SECURE`-protected `AEGIS-PMGKEY:` Sync QR.
+  - **Aegis Hot Wallet (`Vault → Settings`)**: Paste your PayMeGate `X-API-Key` directly or scan the `AEGIS-PMGKEY:` Sync QR from Cold Vault in 1 tap.
+
 ## What's New in v1.4.0
 
 - **Air-Gapped Cold Vault On-Ramp Payment Services (`On-Ramp` tab in Aegis Cold Vault — STILL ZERO `INTERNET` permission!)**:

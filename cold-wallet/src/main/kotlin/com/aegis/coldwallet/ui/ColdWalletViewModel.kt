@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.aegis.coldwallet.data.ColdPayMeGatePrefs
 import com.aegis.coldwallet.data.ColdWalletRepository
 import com.aegis.coldwallet.data.TrustedColdAddress
 import com.aegis.wallet.core.airgap.AirGapProtocol
@@ -53,6 +54,14 @@ data class GeneratedColdOnRamp(
     val cryptographicallySigned: Boolean
 )
 
+data class GeneratedColdOffRamp(
+    val payload: AirGapProtocol.ColdOffRampRequestPayload,
+    val qrPayload: String,
+    val suggestedFileName: String,
+    val fileJsonBytes: ByteArray,
+    val cryptographicallySigned: Boolean
+)
+
 data class OfflineMessageProof(
     val chainLabel: String,
     val address: String,
@@ -67,11 +76,13 @@ data class ColdWalletUiState(
     val hasVault: Boolean = false,
     val pairingPayload: AirGapProtocol.WatchOnlyPairingPayload? = null,
     val trustedAddresses: List<TrustedColdAddress> = emptyList(),
+    val payMeGatePrefs: ColdPayMeGatePrefs = ColdPayMeGatePrefs(),
     val internetPermissionAbsentVerified: Boolean = true,
     val isBusy: Boolean = false,
     val pendingReview: PendingOfflineReview? = null,
     val signedOutput: SignedOfflineOutput? = null,
     val generatedOnRamp: GeneratedColdOnRamp? = null,
+    val generatedOffRamp: GeneratedColdOffRamp? = null,
     val signedMessageProof: OfflineMessageProof? = null,
     val revealedMnemonic: List<String>? = null,
     val statusBanner: String? = null,
@@ -94,6 +105,7 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
                 hasVault = repo.hasVault(),
                 pairingPayload = repo.getPublicPairing(),
                 trustedAddresses = repo.getTrustedAddresses(),
+                payMeGatePrefs = repo.getPayMeGatePrefs(),
                 internetPermissionAbsentVerified = internetDenied
             )
         }
@@ -300,6 +312,126 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
 
     fun clearGeneratedOnRamp() {
         _state.update { it.copy(generatedOnRamp = null) }
+    }
+
+    fun savePayMeGatePrefs(apiKey: String, receiptEmail: String) {
+        val saved = repo.savePayMeGatePrefs(ColdPayMeGatePrefs(apiKey = apiKey, receiptEmail = receiptEmail))
+        _state.update {
+            it.copy(
+                payMeGatePrefs = saved,
+                errorMessage = null,
+                statusBanner = "Saved PayMeGate API Key & preferences locally inside Cold Vault (offline only)."
+            )
+        }
+    }
+
+    // ---- Air-Gapped Cold Vault Off-Ramp (Sell Crypto) Handoff Generator ----
+
+    fun generateColdOffRampRequest(
+        btcIndex: Int,
+        solAccountIndex: Int,
+        sellAsset: String,
+        sellAmountCrypto: String,
+        fiatCurrency: String,
+        fiatAmountTarget: String,
+        offRampMode: String,
+        preferredProviderKey: String,
+        pinToAuthenticateOptional: String?
+    ) {
+        val pairing = _state.value.pairingPayload ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    val cleanCrypto = sellAmountCrypto.trim()
+                    val cleanFiat = fiatAmountTarget.trim()
+                    if (offRampMode.equals("PAYMEGATE_CRYPTO_ORDER", ignoreCase = true)) {
+                        require(Regex("^[0-9]{1,18}(\\.[0-9]{1,2})?$").matches(cleanFiat) && (cleanFiat.toDoubleOrNull() ?: 0.0) > 0.0) {
+                            "Enter a valid positive fiat amount (e.g. 50.00) for PayMeGate crypto sell order"
+                        }
+                    } else if (cleanCrypto.isNotEmpty()) {
+                        require((cleanCrypto.toDoubleOrNull() ?: 0.0) > 0.0) {
+                            "Enter a positive crypto amount (or leave blank to enter inside the Off-Ramp WebView)"
+                        }
+                    }
+                    val safeBtcIdx = btcIndex.coerceIn(0, (pairing.btcReceiveCount - 1).coerceAtLeast(0))
+                    val btcAddr = if (safeBtcIdx == 0) {
+                        pairing.btcReceiveAddress0
+                    } else {
+                        BitcoinSigner.deriveWatchOnlyAddress(pairing.btcAccountZpub, 0, safeBtcIdx).first
+                    }
+                    val solAccounts = pairing.resolvedSolanaAccounts()
+                    val solAcct = solAccounts.firstOrNull { it.accountIndex == solAccountIndex } ?: solAccounts.first()
+
+                    var req = AirGapProtocol.ColdOffRampRequestPayload(
+                        version = 1,
+                        vaultLabel = pairing.label,
+                        btcMasterFingerprint = pairing.btcMasterFingerprint,
+                        btcAddress = btcAddr,
+                        btcDerivationPath = "m/84'/0'/0'/0/$safeBtcIdx",
+                        solanaAddress = solAcct.address,
+                        solanaDerivationPath = "m/44'/501'/${solAcct.accountIndex}'/0'",
+                        sellAsset = sellAsset.uppercase(),
+                        sellAmountCrypto = cleanCrypto,
+                        fiatCurrency = fiatCurrency.trim().uppercase(),
+                        fiatAmountTarget = cleanFiat.ifBlank { "100.00" },
+                        offRampMode = offRampMode.uppercase(),
+                        preferredProviderKey = preferredProviderKey.trim().lowercase()
+                    )
+
+                    var signedProof = false
+                    val pinClean = pinToAuthenticateOptional?.trim().orEmpty()
+                    if (pinClean.isNotEmpty()) {
+                        require(pinClean.length >= 6) { "Enter your 6+ digit Cold Vault PIN to sign the Off-Ramp proof (or leave blank)" }
+                        val sigBase58 = repo.withUnlockedSeed(pinClean) { seed ->
+                            val kp = SolanaKeypair.deriveFromSeed(seed, solAcct.accountIndex)
+                            try {
+                                val sig64 = SolanaKeypair.signMessage(
+                                    AirGapProtocol.canonicalOffRampMessageBytes(req),
+                                    kp.privateSeed32
+                                )
+                                Base58.encode(sig64)
+                            } finally {
+                                kp.wipe()
+                            }
+                        }
+                        req = req.copy(ed25519ProofSignatureBase58 = sigBase58)
+                        require(AirGapProtocol.verifyColdOffRampProof(req)) { "Cold Vault Ed25519 Off-Ramp proof self-check failed" }
+                        signedProof = true
+                    }
+
+                    val qrText = AirGapProtocol.encodeColdOffRamp(req)
+                    val fileBytes = AirGapProtocol.json.encodeToString(
+                        AirGapProtocol.ColdOffRampRequestPayload.serializer(),
+                        req
+                    ).toByteArray(Charsets.UTF_8)
+
+                    GeneratedColdOffRamp(
+                        payload = req,
+                        qrPayload = qrText,
+                        suggestedFileName = "aegis_cold_offramp_${System.currentTimeMillis() / 1000}.offramp.json",
+                        fileJsonBytes = fileBytes,
+                        cryptographicallySigned = signedProof
+                    )
+                }
+            }.onSuccess { generated ->
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        generatedOffRamp = generated,
+                        statusBanner = "Cold Off-Ramp Sell QR ready! Scan it in Aegis Hot Wallet to open the live Off-Ramp Sell WebView."
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(isBusy = false, errorMessage = err.message ?: "Failed to build Cold Off-Ramp request")
+                }
+            }
+        }
+    }
+
+    fun clearGeneratedOffRamp() {
+        _state.update { it.copy(generatedOffRamp = null) }
     }
 
     // ---- Offline Cryptographic Proof-of-Ownership Message Signer ----
@@ -531,9 +663,11 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
                 hasVault = false,
                 pairingPayload = null,
                 trustedAddresses = emptyList(),
+                payMeGatePrefs = ColdPayMeGatePrefs(),
                 pendingReview = null,
                 signedOutput = null,
                 generatedOnRamp = null,
+                generatedOffRamp = null,
                 signedMessageProof = null,
                 revealedMnemonic = null,
                 statusBanner = "Cold Vault permanently wiped."

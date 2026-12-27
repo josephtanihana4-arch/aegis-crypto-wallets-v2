@@ -23,10 +23,16 @@ data class TrustedColdAddress(
     val note: String = ""
 )
 
+@Serializable
+data class ColdPayMeGatePrefs(
+    val apiKey: String = "",
+    val receiptEmail: String = ""
+)
+
 /**
  * Strictly offline Cold Vault repository. Never touches any network API.
  * Supports multi-address BIP-84 Bitcoin, multi-account SLIP-0010 Solana,
- * and offline Trusted Recipient Whitelist verification.
+ * offline Trusted Recipient Whitelist verification, and local PayMeGate API key storage.
  */
 class ColdWalletRepository(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -42,6 +48,20 @@ class ColdWalletRepository(context: Context) {
     fun getPublicPairing(): AirGapProtocol.WatchOnlyPairingPayload? {
         val raw = prefs.getString(KEY_PUBLIC_PAIRING, null) ?: return null
         return runCatching { json.decodeFromString<AirGapProtocol.WatchOnlyPairingPayload>(raw) }.getOrNull()
+    }
+
+    fun getPayMeGatePrefs(): ColdPayMeGatePrefs {
+        val raw = prefs.getString(KEY_PAYMEGATE_PREFS, null) ?: return ColdPayMeGatePrefs()
+        return runCatching { json.decodeFromString<ColdPayMeGatePrefs>(raw) }.getOrDefault(ColdPayMeGatePrefs())
+    }
+
+    fun savePayMeGatePrefs(settings: ColdPayMeGatePrefs): ColdPayMeGatePrefs {
+        val cleaned = ColdPayMeGatePrefs(
+            apiKey = settings.apiKey.trim(),
+            receiptEmail = settings.receiptEmail.trim()
+        )
+        prefs.edit().putString(KEY_PAYMEGATE_PREFS, json.encodeToString(cleaned)).apply()
+        return cleaned
     }
 
     fun getTrustedAddresses(): List<TrustedColdAddress> {
@@ -161,11 +181,13 @@ class ColdWalletRepository(context: Context) {
         prefs.edit()
             .remove(KEY_PUBLIC_PAIRING)
             .remove(KEY_TRUSTED_ADDRESSES)
+            .remove(KEY_PAYMEGATE_PREFS)
             .apply()
     }
 
     companion object {
         private const val KEY_PUBLIC_PAIRING = "cold_public_pairing_v1"
         private const val KEY_TRUSTED_ADDRESSES = "cold_trusted_addresses_v1"
+        private const val KEY_PAYMEGATE_PREFS = "cold_paymegate_prefs_v1"
     }
 }

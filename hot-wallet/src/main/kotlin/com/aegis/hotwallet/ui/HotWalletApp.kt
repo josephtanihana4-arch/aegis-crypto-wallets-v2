@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import com.aegis.hotwallet.data.ActiveWalletMode
 import com.aegis.hotwallet.data.HotWalletSettings
 import com.aegis.hotwallet.data.SavedAddress
+import com.aegis.wallet.core.airgap.AirGapProtocol
 import com.aegis.wallet.core.airgap.PaymentUriParser
 import com.aegis.wallet.core.bitcoin.BitcoinAddress
 import com.aegis.wallet.core.crypto.Bip39
@@ -93,7 +94,7 @@ import java.util.Locale
 
 private enum class HotTab { PORTFOLIO, SEND, SCAN, BUY, VAULT }
 private enum class VaultSubTab { RECEIVE, ADDRESSES, SETTINGS }
-private enum class ScannerPurpose { PAIR_COLD, SCAN_PAYMENT_QR, SCAN_ADD_ADDRESS, SCAN_EXPLORER, SCAN_SIGNED_TX, SCAN_COLD_ONRAMP }
+private enum class ScannerPurpose { PAIR_COLD, SCAN_PAYMENT_QR, SCAN_ADD_ADDRESS, SCAN_EXPLORER, SCAN_SIGNED_TX, SCAN_COLD_ONRAMP, SCAN_PMG_API_KEY }
 private enum class OnboardingMode { CHOOSE, CREATE_SHOW_SEED, IMPORT_SEED }
 
 @Composable
@@ -140,10 +141,24 @@ fun HotWalletApp(
                     ScannerPurpose.PAIR_COLD -> viewModel.importColdPairing(String(bytes, Charsets.UTF_8))
                     ScannerPurpose.SCAN_SIGNED_TX -> viewModel.processSignedFromColdVault(null, bytes)
                     ScannerPurpose.SCAN_COLD_ONRAMP -> {
-                        activeTab = HotTab.BUY
-                        viewModel.importColdOnRampRequest(String(bytes, Charsets.UTF_8)) {
-                            buySubTab = BuySubTab.PAYMENT_PAGES
+                        val text = String(bytes, Charsets.UTF_8).trim()
+                        if (text.startsWith(AirGapProtocol.PREFIX_COLD_OFFRAMP) || text.contains("\"offRampMode\"")) {
+                            activeTab = HotTab.BUY
+                            viewModel.importColdOffRampRequest(text) {
+                                buySubTab = BuySubTab.OFF_RAMP_SELL
+                            }
+                        } else if (text.startsWith("AEGIS-PMGKEY:")) {
+                            viewModel.importPayMeGateApiKeyFromQr(text)
+                            activeTab = HotTab.BUY
+                        } else {
+                            activeTab = HotTab.BUY
+                            viewModel.importColdOnRampRequest(text) {
+                                buySubTab = BuySubTab.PAYMENT_PAGES
+                            }
                         }
+                    }
+                    ScannerPurpose.SCAN_PMG_API_KEY -> {
+                        viewModel.importPayMeGateApiKeyFromQr(String(bytes, Charsets.UTF_8))
                     }
                     else -> Unit
                 }
@@ -167,37 +182,60 @@ fun HotWalletApp(
             OfflineQrScannerSheet(
                 title = when (purpose) {
                     ScannerPurpose.PAIR_COLD -> "Pair Air-Gapped Cold Vault"
-                    ScannerPurpose.SCAN_PAYMENT_QR -> "Scan BTC / SOL / Cold On-Ramp QR"
+                    ScannerPurpose.SCAN_PAYMENT_QR -> "Scan BTC / SOL / Cold Ramp QR"
                     ScannerPurpose.SCAN_ADD_ADDRESS -> "Scan BTC / SOL Address to Save"
                     ScannerPurpose.SCAN_EXPLORER -> "Scan BTC / SOL Address for Live Explorer"
                     ScannerPurpose.SCAN_SIGNED_TX -> "Scan Signed TX from Cold Vault"
-                    ScannerPurpose.SCAN_COLD_ONRAMP -> "Scan Cold Vault On-Ramp QR"
+                    ScannerPurpose.SCAN_COLD_ONRAMP -> "Scan Cold Vault Buy / Sell / Key QR"
+                    ScannerPurpose.SCAN_PMG_API_KEY -> "Scan PayMeGate API Key QR"
                 },
                 subtitle = when (purpose) {
                     ScannerPurpose.PAIR_COLD -> "Point camera at the Watch-Only Pairing QR on Aegis Cold Vault"
-                    ScannerPurpose.SCAN_PAYMENT_QR -> "Supports BTC/SOL addresses, BIP-21, Solana Pay, and Cold Vault On-Ramp QRs"
+                    ScannerPurpose.SCAN_PAYMENT_QR -> "Supports BTC/SOL addresses, BIP-21, Solana Pay, Cold Buy/Sell QRs, and API Key QRs"
                     ScannerPurpose.SCAN_ADD_ADDRESS -> "Scan any real Bitcoin Mainnet or Solana Mainnet-Beta address QR"
                     ScannerPurpose.SCAN_EXPLORER -> "Inspect any real BTC (mempool.space) or SOL Mainnet address & balance"
                     ScannerPurpose.SCAN_SIGNED_TX -> "Point camera at the Signed QR displayed by Aegis Cold Vault"
-                    ScannerPurpose.SCAN_COLD_ONRAMP -> "Scan the Air-Gapped Cold On-Ramp QR displayed in Aegis Cold Vault → On-Ramp"
+                    ScannerPurpose.SCAN_COLD_ONRAMP -> "Scan Buy (AEGIS-ONRAMP), Sell (AEGIS-OFFRAMP), or API Key (AEGIS-PMGKEY) QR from Aegis Cold Vault"
+                    ScannerPurpose.SCAN_PMG_API_KEY -> "Point camera at the PayMeGate API Key Sync QR in Aegis Cold Vault → Security"
                 },
                 onPayloadScanned = { payload ->
                     activeScanner = null
                     when (purpose) {
                         ScannerPurpose.PAIR_COLD -> viewModel.importColdPairing(payload)
-                        ScannerPurpose.SCAN_COLD_ONRAMP -> {
-                            activeTab = HotTab.BUY
-                            viewModel.importColdOnRampRequest(payload) {
-                                buySubTab = BuySubTab.PAYMENT_PAGES
-                            }
+                        ScannerPurpose.SCAN_PMG_API_KEY -> {
+                            viewModel.importPayMeGateApiKeyFromQr(payload)
                         }
-                        ScannerPurpose.SCAN_PAYMENT_QR -> {
+                        ScannerPurpose.SCAN_COLD_ONRAMP -> {
                             val trimmed = payload.trim()
-                            if (trimmed.startsWith(com.aegis.wallet.core.airgap.AirGapProtocol.PREFIX_COLD_ONRAMP)) {
+                            if (trimmed.startsWith(AirGapProtocol.PREFIX_COLD_OFFRAMP) || trimmed.contains("\"offRampMode\"")) {
+                                activeTab = HotTab.BUY
+                                viewModel.importColdOffRampRequest(trimmed) {
+                                    buySubTab = BuySubTab.OFF_RAMP_SELL
+                                }
+                            } else if (trimmed.startsWith("AEGIS-PMGKEY:")) {
+                                viewModel.importPayMeGateApiKeyFromQr(trimmed)
+                                activeTab = HotTab.BUY
+                            } else {
                                 activeTab = HotTab.BUY
                                 viewModel.importColdOnRampRequest(trimmed) {
                                     buySubTab = BuySubTab.PAYMENT_PAGES
                                 }
+                            }
+                        }
+                        ScannerPurpose.SCAN_PAYMENT_QR -> {
+                            val trimmed = payload.trim()
+                            if (trimmed.startsWith(AirGapProtocol.PREFIX_COLD_ONRAMP)) {
+                                activeTab = HotTab.BUY
+                                viewModel.importColdOnRampRequest(trimmed) {
+                                    buySubTab = BuySubTab.PAYMENT_PAGES
+                                }
+                            } else if (trimmed.startsWith(AirGapProtocol.PREFIX_COLD_OFFRAMP)) {
+                                activeTab = HotTab.BUY
+                                viewModel.importColdOffRampRequest(trimmed) {
+                                    buySubTab = BuySubTab.OFF_RAMP_SELL
+                                }
+                            } else if (trimmed.startsWith("AEGIS-PMGKEY:")) {
+                                viewModel.importPayMeGateApiKeyFromQr(trimmed)
                             } else {
                                 runCatching { PaymentUriParser.parse(trimmed) }.onSuccess { parsed ->
                                     val asset = if (parsed.asset == PaymentUriParser.DetectedAsset.BTC) CryptoAsset.BTC else CryptoAsset.SOL
@@ -282,11 +320,32 @@ fun HotWalletApp(
 
         val webCheckout = state.activeWebCheckout
         if (webCheckout != null) {
+            val isColdTarget = if (webCheckout.modeBadge == "OFF-RAMP SELL") {
+                state.isColdVaultOffRampSource
+            } else {
+                state.isColdVaultOnRampTarget || state.isColdVaultOffRampSource
+            }
             PayMeGateWebCheckoutOverlay(
                 checkout = webCheckout,
+                btcWalletAddress = if (webCheckout.modeBadge == "OFF-RAMP SELL") state.effectiveOffRampBtcAddress else state.effectiveOnRampBtcAddress,
+                solWalletAddress = if (webCheckout.modeBadge == "OFF-RAMP SELL") state.effectiveOffRampSolAddress else state.effectiveOnRampSolAddress,
+                isColdVaultTarget = isColdTarget,
                 isRefreshingStatus = state.isLoadingPayMeGate,
                 onRefreshOrderStatus = { viewModel.refreshPayMeGateOrder(it) },
-                onCopyUrl = { label, url -> copyToClipboard(context, label, url) },
+                onQuickSendToWallet = { asset, detectedAddr ->
+                    viewModel.closeInAppCheckout()
+                    if (state.isColdVaultOffRampSource && state.pairedColdVault != null && state.activeMode != ActiveWalletMode.COLD_WATCH_ONLY) {
+                        viewModel.switchMode(ActiveWalletMode.COLD_WATCH_ONLY)
+                    }
+                    viewModel.updateSendDraft(
+                        asset = asset,
+                        recipient = detectedAddr ?: state.sendDraft.recipient,
+                        amountText = "",
+                        clearContactLabel = true
+                    )
+                    activeTab = HotTab.SEND
+                },
+                onCopyText = { label, text -> copyToClipboard(context, label, text) },
                 onClose = { viewModel.closeInAppCheckout() }
             )
             return@AegisWalletTheme
@@ -316,6 +375,34 @@ fun HotWalletApp(
             )
         }
 
+        if (state.showSellOffRampModal) {
+            SellOffRampPopup(
+                state = state,
+                onLaunchFiatOffRamp = { provider, asset, amt, cur ->
+                    viewModel.launchFiatOffRampWebView(provider, asset, amt, cur)
+                },
+                onCreatePayMeGateCryptoSellOrder = { fiatAmt, cur, email, asset ->
+                    viewModel.createPayMeGateOnRampOrder(
+                        amountDecimal = fiatAmt,
+                        currency = cur,
+                        paymentMethodsKeys = listOf("crypto"),
+                        customerEmail = email,
+                        customerFullName = "",
+                        targetAsset = asset,
+                        autoSyncBtcAndSol = false,
+                        customDescription = "Aegis ${asset.name} Crypto Sell / Settlement ($fiatAmt $cur)",
+                        openWebViewImmediately = true
+                    )
+                },
+                onOpenSettings = {
+                    viewModel.dismissSellOffRampPopup()
+                    vaultSubTab = VaultSubTab.SETTINGS
+                    activeTab = HotTab.VAULT
+                },
+                onDismiss = { viewModel.dismissSellOffRampPopup() }
+            )
+        }
+
         Scaffold(
             containerColor = AegisColors.ObsidianBg,
             bottomBar = {
@@ -341,8 +428,8 @@ fun HotWalletApp(
                     NavigationBarItem(
                         selected = activeTab == HotTab.BUY,
                         onClick = { activeTab = HotTab.BUY },
-                        icon = { Icon(Icons.Default.CreditCard, contentDescription = "On-Ramp") },
-                        label = { Text("On-Ramp") }
+                        icon = { Icon(Icons.Default.CreditCard, contentDescription = "Ramp") },
+                        label = { Text("Ramp") }
                     )
                     NavigationBarItem(
                         selected = activeTab == HotTab.VAULT,
@@ -466,6 +553,7 @@ fun HotWalletApp(
                             activeTab = HotTab.BUY
                         },
                         onOpenPaymentChoice = { viewModel.openPaymentChoicePopup(null) },
+                        onOpenSellOffRamp = { viewModel.openSellOffRampPopup(null) },
                         onOpenCreatePaymentPage = {
                             buySubTab = BuySubTab.PAYMENT_PAGES
                             activeTab = HotTab.BUY
@@ -514,9 +602,25 @@ fun HotWalletApp(
                         onSyncMyWallets = { viewModel.syncMyAddressesToPayMeGate() },
                         onScanColdOnRampQr = { activeScanner = ScannerPurpose.SCAN_COLD_ONRAMP },
                         onClearColdOnRamp = { viewModel.clearIncomingColdOnRamp() },
+                        onClearColdOffRamp = { viewModel.clearIncomingColdOffRamp() },
                         onOpenPaymentChoicePopup = { providerKey -> viewModel.openPaymentChoicePopup(providerKey) },
+                        onOpenSellOffRampPopup = { providerKey -> viewModel.openSellOffRampPopup(providerKey) },
                         onOpenInAppCheckout = { title, subtitle, url, directUrl, order ->
-                            viewModel.openInAppCheckout(title, subtitle, url, directUrl, order)
+                            val isCryptoOrder = order?.paymentMethodsKeys == listOf("crypto") || title.contains("Crypto", ignoreCase = true)
+                            val badge = when {
+                                isCryptoOrder -> "CRYPTO PAY"
+                                order == null && subtitle.contains("Hosted", ignoreCase = true) -> "HOSTED PAGE"
+                                else -> "ON-RAMP"
+                            }
+                            viewModel.openInAppCheckout(
+                                title = title,
+                                subtitle = subtitle,
+                                url = url,
+                                directProviderUrl = directUrl,
+                                relatedOrder = order,
+                                modeBadge = badge,
+                                quickSendAsset = if (isCryptoOrder) CryptoAsset.BTC else null
+                            )
                         },
                         onCreatePaymentPage = { name, desc, amt, cur, keys, allowOverride, networks, autoSync ->
                             viewModel.createPayMeGatePaymentPage(
@@ -604,6 +708,7 @@ fun HotWalletApp(
                             VaultSubTab.SETTINGS -> VaultSettingsTab(
                                 state = state,
                                 onSaveSettings = { viewModel.saveSettings(it) },
+                                onScanPayMeGateKeyQr = { activeScanner = ScannerPurpose.SCAN_PMG_API_KEY },
                                 onPairColdQr = { activeScanner = ScannerPurpose.PAIR_COLD },
                                 onPairColdFile = {
                                     fileImportMode = ScannerPurpose.PAIR_COLD
@@ -661,6 +766,7 @@ private fun PortfolioTab(
     onReceive: () -> Unit,
     onOpenBuyOnRamp: () -> Unit,
     onOpenPaymentChoice: () -> Unit,
+    onOpenSellOffRamp: () -> Unit,
     onOpenCreatePaymentPage: () -> Unit,
     onScanAddress: (String) -> Unit,
     onOpenAddresses: () -> Unit,
@@ -692,7 +798,7 @@ private fun PortfolioTab(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(onClick = { onSendAsset(CryptoAsset.BTC) }, modifier = Modifier.weight(1f)) { Text("Send") }
                 OutlinedButton(onClick = onReceive, modifier = Modifier.weight(1f)) { Text("Receive") }
-                OutlinedButton(onClick = onOpenBuyOnRamp, modifier = Modifier.weight(1f)) { Text("On-Ramp") }
+                OutlinedButton(onClick = onOpenBuyOnRamp, modifier = Modifier.weight(1f)) { Text("Ramp") }
             }
             OutlinedButton(onClick = onOpenAddresses, modifier = Modifier.fillMaxWidth()) {
                 Text("Address Book & My BTC / SOL Addresses")
@@ -700,7 +806,7 @@ private fun PortfolioTab(
         }
     }
 
-    // PayMeGate Live On-Ramp & BTC/SOL Payment Page Quick Launcher
+    // PayMeGate Live On-Ramp, Off-Ramp Sell & BTC/SOL Payment Page Quick Launcher
     SectionCard(
         borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f),
         backgroundColor = AegisColors.SolanaPurple.copy(alpha = 0.08f)
@@ -713,36 +819,46 @@ private fun PortfolioTab(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "PayMeGate On-Ramp & Payment Pages",
+                        text = "PayMeGate On-Ramp & Off-Ramp Sell",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = AegisColors.TextPrimary
                     )
                     Text(
-                        text = "${state.fiatOnRampMethods.size.takeIf { it > 0 } ?: 19} Fiat On-Ramps (Card, Apple/Google Pay, PayPal, Stripe, Coinbase, Transak) + BTC & SOL Pages",
+                        text = "Buy via ${state.fiatOnRampMethods.size.takeIf { it > 0 } ?: 19} On-Ramps / Crypto WebView, Sell BTC & SOL to Bank/Card (Transak, MoonPay, Banxa, Ramp, PayMeGate), or create BTC/SOL Pages",
                         style = MaterialTheme.typography.labelSmall,
                         color = AegisColors.TextSecondary
                     )
                 }
                 StatusPill("LIVE", AegisColors.SolanaMint)
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(
                     onClick = onOpenPaymentChoice,
-                    modifier = Modifier.weight(1.15f),
+                    modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = AegisColors.SolanaMint,
                         contentColor = Color(0xFF041A13)
                     )
                 ) {
-                    Text("Choose Payment", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                    Text("Buy / Crypto", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                 }
-                OutlinedButton(
-                    onClick = onOpenCreatePaymentPage,
-                    modifier = Modifier.weight(1f)
+                Button(
+                    onClick = onOpenSellOffRamp,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AegisColors.BitcoinOrange,
+                        contentColor = Color(0xFF1A0D00)
+                    )
                 ) {
-                    Text("BTC/SOL Page", style = MaterialTheme.typography.labelMedium)
+                    Text("Sell / Off-Ramp", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                 }
+            }
+            OutlinedButton(
+                onClick = onOpenCreatePaymentPage,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Hosted BTC / SOL Payment Pages", style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -2046,6 +2162,7 @@ private fun ColdBridgeOverlay(
 private fun VaultSettingsTab(
     state: HotWalletUiState,
     onSaveSettings: (HotWalletSettings) -> Unit,
+    onScanPayMeGateKeyQr: () -> Unit,
     onPairColdQr: () -> Unit,
     onPairColdFile: () -> Unit,
     onBroadcastStandaloneQr: () -> Unit,
@@ -2103,9 +2220,19 @@ private fun VaultSettingsTab(
 
     SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.55f)) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("PayMeGate On-Ramp API (paymegate.com)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaPurple)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("PayMeGate API Key (paymegate.com)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaPurple)
+                StatusPill(
+                    text = if (state.settings.payMeGateApiKey.isNotBlank()) "SAVED" else "NOT SET",
+                    color = if (state.settings.payMeGateApiKey.isNotBlank()) AegisColors.SuccessGreen else AegisColors.WarningAmber
+                )
+            }
             Text(
-                text = "Stored locally on this device to call https://api.paymegate.com (X-API-Key). Rotate or update your key anytime below.",
+                text = "Stored only locally on your phone (zero keys hardcoded in public APK) to call https://api.paymegate.com (X-API-Key). Paste your key below or scan the API Key Sync QR from Aegis Cold Vault → Security.",
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
@@ -2125,6 +2252,32 @@ private fun VaultSettingsTab(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        onSaveSettings(
+                            HotWalletSettings(
+                                btcTreasuryAddress = btcTreasury,
+                                solTreasuryAddress = solTreasury,
+                                customBtcApiUrl = customBtcUrl,
+                                customSolRpcUrl = customSolUrl,
+                                payMeGateApiKey = payMeGateKey,
+                                payMeGateCustomerEmail = payMeGateEmail
+                            )
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = AegisColors.SolanaPurple, contentColor = Color.White)
+                ) { Text("Save API Key") }
+                OutlinedButton(
+                    onClick = onScanPayMeGateKeyQr,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Scan Key QR")
+                }
+            }
         }
     }
 

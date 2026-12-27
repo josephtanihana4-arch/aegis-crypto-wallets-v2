@@ -28,6 +28,7 @@ object AirGapProtocol {
     const val PREFIX_SOL_TX_UNSIGNED = "AEGIS-SOL-U:"
     const val PREFIX_SOL_TX_SIGNED = "AEGIS-SOL-S:"
     const val PREFIX_COLD_ONRAMP = "AEGIS-ONRAMP:"
+    const val PREFIX_COLD_OFFRAMP = "AEGIS-OFFRAMP:"
     private const val FRAME_PREFIX = "AEGISF:"
     private const val MAX_SINGLE_QR_CHARS = 700
     private const val CHUNK_SIZE_CHARS = 520
@@ -76,8 +77,8 @@ object AirGapProtocol {
     /**
      * Air-gapped Cold Vault On-Ramp & Payment Page Handoff Request.
      * Generated 100% offline inside Aegis Cold Vault (zero internet permission) and scanned
-     * by Aegis Hot Wallet to launch real live PayMeGate Fiat On-Ramp services or Hosted
-     * BTC/SOL Payment Pages settling directly to the Cold Vault's verified addresses.
+     * by Aegis Hot Wallet to launch real live PayMeGate Fiat On-Ramp services, Crypto Checkout
+     * WebView, or Hosted BTC/SOL Payment Pages settling directly to the Cold Vault's verified addresses.
      */
     @Serializable
     data class ColdOnRampRequestPayload(
@@ -98,6 +99,30 @@ object AirGapProtocol {
         val ed25519ProofSignatureBase58: String = ""
     )
 
+    /**
+     * Air-gapped Cold Vault Off-Ramp (Sell Crypto) Handoff Request.
+     * Generated 100% offline inside Aegis Cold Vault (zero internet permission) and scanned
+     * by Aegis Hot Wallet to launch live Off-Ramp Sell WebViews (Transak, MoonPay, Banxa,
+     * Ramp, Guardarian, Paybis) or PayMeGate Crypto Sell/Settlement Checkout.
+     */
+    @Serializable
+    data class ColdOffRampRequestPayload(
+        val version: Int = 1,
+        val vaultLabel: String = "Aegis Cold Vault",
+        val btcMasterFingerprint: String = "",
+        val btcAddress: String,
+        val btcDerivationPath: String = "m/84'/0'/0'/0/0",
+        val solanaAddress: String,
+        val solanaDerivationPath: String = "m/44'/501'/0'/0'",
+        val sellAsset: String = "BTC", // "BTC" or "SOL"
+        val sellAmountCrypto: String = "", // optional exact BTC or SOL amount
+        val fiatCurrency: String = "USD",
+        val fiatAmountTarget: String = "100.00",
+        val offRampMode: String = "FIAT_OFFRAMP_PROVIDER", // "FIAT_OFFRAMP_PROVIDER" or "PAYMEGATE_CRYPTO_ORDER"
+        val preferredProviderKey: String = "transak", // "transak", "moonpay", "banxa", "ramp", "guardarian", "paybis", "paymegate_crypto"
+        val ed25519ProofSignatureBase58: String = ""
+    )
+
     sealed class DecodedPayload {
         data class WatchPairing(val data: WatchOnlyPairingPayload) : DecodedPayload()
         data class UnsignedBitcoinPsbt(val psbtBytes: ByteArray) : DecodedPayload()
@@ -105,6 +130,7 @@ object AirGapProtocol {
         data class UnsignedSolanaTx(val messageBytes: ByteArray, val meta: SolanaAirGapPayload) : DecodedPayload()
         data class SignedSolanaTx(val wireBytes: ByteArray, val meta: SolanaAirGapPayload) : DecodedPayload()
         data class ColdOnRampRequest(val data: ColdOnRampRequestPayload) : DecodedPayload()
+        data class ColdOffRampRequest(val data: ColdOffRampRequestPayload) : DecodedPayload()
     }
 
     fun encodeWatchPairing(payload: WatchOnlyPairingPayload): String {
@@ -113,6 +139,10 @@ object AirGapProtocol {
 
     fun encodeColdOnRamp(payload: ColdOnRampRequestPayload): String {
         return PREFIX_COLD_ONRAMP + compactJson.encodeToString(payload)
+    }
+
+    fun encodeColdOffRamp(payload: ColdOffRampRequestPayload): String {
+        return PREFIX_COLD_OFFRAMP + compactJson.encodeToString(payload)
     }
 
     fun canonicalOnRampMessageBytes(payload: ColdOnRampRequestPayload): ByteArray {
@@ -131,6 +161,22 @@ object AirGapProtocol {
         return canonical.toByteArray(Charsets.UTF_8)
     }
 
+    fun canonicalOffRampMessageBytes(payload: ColdOffRampRequestPayload): ByteArray {
+        val canonical = listOf(
+            "AEGIS_COLD_OFFRAMP_V1",
+            payload.btcMasterFingerprint.lowercase(),
+            payload.btcAddress.trim(),
+            payload.solanaAddress.trim(),
+            payload.sellAsset.uppercase(),
+            payload.sellAmountCrypto.trim(),
+            payload.fiatCurrency.uppercase(),
+            payload.fiatAmountTarget.trim(),
+            payload.offRampMode.uppercase(),
+            payload.preferredProviderKey.lowercase()
+        ).joinToString("|")
+        return canonical.toByteArray(Charsets.UTF_8)
+    }
+
     /**
      * Verifies the optional offline Ed25519 Cold Vault ownership signature on a Cold On-Ramp Request.
      * Returns true ONLY when a valid cryptographic signature matching [ColdOnRampRequestPayload.solanaAddress] is present.
@@ -143,6 +189,23 @@ object AirGapProtocol {
             val sig64 = com.aegis.wallet.core.crypto.Base58.decode(sigText)
             com.aegis.wallet.core.solana.SolanaKeypair.verifySignature(
                 canonicalOnRampMessageBytes(payload),
+                sig64,
+                pubKey32
+            )
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Verifies the optional offline Ed25519 Cold Vault ownership signature on a Cold Off-Ramp Request.
+     */
+    fun verifyColdOffRampProof(payload: ColdOffRampRequestPayload): Boolean {
+        val sigText = payload.ed25519ProofSignatureBase58.trim()
+        if (sigText.isEmpty()) return false
+        return runCatching {
+            val pubKey32 = com.aegis.wallet.core.solana.SolanaKeypair.decodePublicKey(payload.solanaAddress)
+            val sig64 = com.aegis.wallet.core.crypto.Base58.decode(sigText)
+            com.aegis.wallet.core.solana.SolanaKeypair.verifySignature(
+                canonicalOffRampMessageBytes(payload),
                 sig64,
                 pubKey32
             )
@@ -178,7 +241,7 @@ object AirGapProtocol {
 
     /**
      * Decodes a QR string or offline file text (supports raw Base64 PSBT, binary PSBT magic,
-     * JSON pairing file, JSON on-ramp handoff file, JSON Solana tx file, or AEGIS-* prefixed payloads).
+     * JSON pairing file, JSON on-ramp/off-ramp handoff file, JSON Solana tx file, or AEGIS-* prefixed payloads).
      */
     fun decodeText(rawInput: String): DecodedPayload {
         val text = rawInput.trim()
@@ -190,6 +253,10 @@ object AirGapProtocol {
             text.startsWith(PREFIX_COLD_ONRAMP) -> {
                 val payload = json.decodeFromString<ColdOnRampRequestPayload>(text.removePrefix(PREFIX_COLD_ONRAMP))
                 DecodedPayload.ColdOnRampRequest(payload)
+            }
+            text.startsWith(PREFIX_COLD_OFFRAMP) -> {
+                val payload = json.decodeFromString<ColdOffRampRequestPayload>(text.removePrefix(PREFIX_COLD_OFFRAMP))
+                DecodedPayload.ColdOffRampRequest(payload)
             }
             text.startsWith(PREFIX_BTC_PSBT_UNSIGNED) -> {
                 val bytes = Base64.getDecoder().decode(text.removePrefix(PREFIX_BTC_PSBT_UNSIGNED).trim())
@@ -212,6 +279,9 @@ object AirGapProtocol {
                 when {
                     text.contains("btcAccountZpub") -> {
                         DecodedPayload.WatchPairing(json.decodeFromString(text))
+                    }
+                    text.contains("offRampMode") && text.contains("sellAsset") -> {
+                        DecodedPayload.ColdOffRampRequest(json.decodeFromString(text))
                     }
                     text.contains("paymentMode") && text.contains("btcAddress") -> {
                         DecodedPayload.ColdOnRampRequest(json.decodeFromString(text))
