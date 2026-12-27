@@ -13,8 +13,13 @@ android {
         applicationId = "com.aegis.hotwallet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 5
+        versionName = "1.4.0"
+
+        val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "DEFAULT_PAYMEGATE_API_KEY", "\"$defaultPmgKey\"")
     }
 
     signingConfigs {
@@ -50,6 +55,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {

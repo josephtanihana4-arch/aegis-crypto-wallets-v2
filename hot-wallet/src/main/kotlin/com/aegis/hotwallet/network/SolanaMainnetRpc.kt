@@ -41,6 +41,26 @@ data class SolanaPortfolioSnapshot(
     val rpcEndpointUsed: String
 )
 
+data class SolanaSplTokenHolding(
+    val mint: String,
+    val symbol: String,
+    val uiAmountString: String,
+    val decimals: Int
+)
+
+data class SolanaAddressScanResult(
+    val address: String,
+    val lamports: Long,
+    val accountExistsOnChain: Boolean,
+    val ownerProgram: String,
+    val executable: Boolean,
+    val dataSpaceBytes: Long,
+    val slot: Long,
+    val splTokens: List<SolanaSplTokenHolding>,
+    val recentSignatures: List<SolanaSignatureRecord>,
+    val rpcEndpointUsed: String
+)
+
 /**
  * Live Solana Mainnet-Beta JSON-RPC 2.0 client with multi-endpoint failover and custom RPC override.
  */
@@ -58,10 +78,132 @@ class SolanaMainnetRpc(
         "https://solana-rpc.publicnode.com"
     )
 
+    private val knownSplSymbols = mapOf(
+        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" to "USDC",
+        "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB" to "USDT",
+        "So11111111111111111111111111111111111111112" to "wSOL",
+        "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" to "JUP",
+        "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" to "BONK",
+        "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So" to "mSOL",
+        "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn" to "JitoSOL",
+        "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3" to "PYTH"
+    )
+
     private fun endpoints(customRpcUrl: String?): List<String> {
         val custom = customRpcUrl?.trim()?.takeIf { it.startsWith("https://") }
         return if (custom != null) listOf(custom) + defaultEndpoints else defaultEndpoints
     }
+
+    /**
+     * Full live Solana Mainnet-Beta address scanner: balance, account metadata, SPL tokens, and recent signatures.
+     */
+    suspend fun scanAddress(rawAddress: String, customRpcUrl: String? = null): SolanaAddressScanResult =
+        withContext(Dispatchers.IO) {
+            val addr = rawAddress.trim()
+            require(SolanaKeypair.isValidSolanaAddress(addr)) {
+                "Invalid Solana Mainnet-Beta Base58 address"
+            }
+
+            val (acctResult, endpointUsed) = rpcCall(
+                method = "getAccountInfo",
+                params = buildJsonArray {
+                    add(JsonPrimitive(addr))
+                    add(buildJsonObject {
+                        put("encoding", "jsonParsed")
+                        put("commitment", "confirmed")
+                    })
+                },
+                customRpcUrl = customRpcUrl
+            )
+            val slot = acctResult.jsonObject["context"]?.jsonObject?.get("slot")?.jsonPrimitive?.longOrNull ?: 0L
+            val valueEl = acctResult.jsonObject["value"]
+            val valueObj = valueEl as? JsonObject
+
+            val lamports = valueObj?.get("lamports")?.jsonPrimitive?.longOrNull
+                ?: getBalance(addr, customRpcUrl)
+            val owner = valueObj?.get("owner")?.jsonPrimitive?.content ?: "Unfunded / System"
+            val executable = valueObj?.get("executable")?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+            val space = valueObj?.get("space")?.jsonPrimitive?.longOrNull ?: 0L
+
+            // Fetch live SPL Token accounts (Token Program + Token-2022 Program)
+            val tokens = mutableListOf<SolanaSplTokenHolding>()
+            val tokenPrograms = listOf(
+                "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+            )
+            for (progId in tokenPrograms) {
+                runCatching {
+                    val (tokResult, _) = rpcCall(
+                        method = "getTokenAccountsByOwner",
+                        params = buildJsonArray {
+                            add(JsonPrimitive(addr))
+                            add(buildJsonObject { put("programId", progId) })
+                            add(buildJsonObject {
+                                put("encoding", "jsonParsed")
+                                put("commitment", "confirmed")
+                            })
+                        },
+                        customRpcUrl = customRpcUrl
+                    )
+                    val arr = tokResult.jsonObject["value"]?.jsonArray ?: return@runCatching
+                    for (item in arr.take(30)) {
+                        val info = item.jsonObject["account"]?.jsonObject
+                            ?.get("data")?.jsonObject
+                            ?.get("parsed")?.jsonObject
+                            ?.get("info")?.jsonObject ?: continue
+                        val mint = info["mint"]?.jsonPrimitive?.content ?: continue
+                        val tokAmt = info["tokenAmount"]?.jsonObject ?: continue
+                        val uiStr = tokAmt["uiAmountString"]?.jsonPrimitive?.content ?: "0"
+                        val rawAmt = tokAmt["amount"]?.jsonPrimitive?.content ?: "0"
+                        val decimals = tokAmt["decimals"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+                        if (rawAmt != "0") {
+                            tokens.add(
+                                SolanaSplTokenHolding(
+                                    mint = mint,
+                                    symbol = knownSplSymbols[mint] ?: "SPL",
+                                    uiAmountString = uiStr,
+                                    decimals = decimals
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            val sigs = runCatching {
+                val (sigResult, _) = rpcCall(
+                    method = "getSignaturesForAddress",
+                    params = buildJsonArray {
+                        add(JsonPrimitive(addr))
+                        add(buildJsonObject { put("limit", 20) })
+                    },
+                    customRpcUrl = customRpcUrl
+                )
+                sigResult.jsonArray.mapNotNull { el ->
+                    val obj = el.jsonObject
+                    val sig = obj["signature"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                    val sSlot = obj["slot"]?.jsonPrimitive?.longOrNull ?: 0L
+                    val blockTime = obj["blockTime"]?.jsonPrimitive?.longOrNull
+                    val err = obj["err"]
+                    val succeeded = err == null || err.toString() == "null"
+                    val status = obj["confirmationStatus"]?.jsonPrimitive?.content ?: "confirmed"
+                    SolanaSignatureRecord(sig, sSlot, blockTime, succeeded, status)
+                }
+            }.getOrDefault(emptyList())
+
+            SolanaAddressScanResult(
+                address = addr,
+                lamports = lamports,
+                accountExistsOnChain = valueObj != null,
+                ownerProgram = owner,
+                executable = executable,
+                dataSpaceBytes = space,
+                slot = slot,
+                splTokens = tokens,
+                recentSignatures = sigs,
+                rpcEndpointUsed = endpointUsed
+            )
+        }
 
     suspend fun fetchPortfolio(address: String, customRpcUrl: String? = null): SolanaPortfolioSnapshot =
         withContext(Dispatchers.IO) {

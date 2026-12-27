@@ -29,10 +29,12 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -89,8 +91,9 @@ import com.aegis.wallet.ui.theme.AegisColors
 import com.aegis.wallet.ui.theme.AegisWalletTheme
 import java.util.Locale
 
-private enum class HotTab { PORTFOLIO, SEND, ADDRESSES, RECEIVE, SETTINGS }
-private enum class ScannerPurpose { PAIR_COLD, SCAN_PAYMENT_QR, SCAN_ADD_ADDRESS, SCAN_SIGNED_TX }
+private enum class HotTab { PORTFOLIO, SEND, SCAN, BUY, VAULT }
+private enum class VaultSubTab { RECEIVE, ADDRESSES, SETTINGS }
+private enum class ScannerPurpose { PAIR_COLD, SCAN_PAYMENT_QR, SCAN_ADD_ADDRESS, SCAN_EXPLORER, SCAN_SIGNED_TX, SCAN_COLD_ONRAMP }
 private enum class OnboardingMode { CHOOSE, CREATE_SHOW_SEED, IMPORT_SEED }
 
 @Composable
@@ -102,6 +105,8 @@ fun HotWalletApp(
     val context = LocalContext.current
 
     var activeTab by remember { mutableStateOf(HotTab.PORTFOLIO) }
+    var buySubTab by remember { mutableStateOf(BuySubTab.ON_RAMP_SERVICES) }
+    var vaultSubTab by remember { mutableStateOf(VaultSubTab.RECEIVE) }
     var activeScanner by remember { mutableStateOf<ScannerPurpose?>(null) }
     var scannedAddAddressCallback by remember { mutableStateOf<((PaymentUriParser.ParsedPaymentRequest) -> Unit)?>(null) }
     var showAddHotOnboarding by remember { mutableStateOf(false) }
@@ -134,6 +139,12 @@ fun HotWalletApp(
                 when (fileImportMode) {
                     ScannerPurpose.PAIR_COLD -> viewModel.importColdPairing(String(bytes, Charsets.UTF_8))
                     ScannerPurpose.SCAN_SIGNED_TX -> viewModel.processSignedFromColdVault(null, bytes)
+                    ScannerPurpose.SCAN_COLD_ONRAMP -> {
+                        activeTab = HotTab.BUY
+                        viewModel.importColdOnRampRequest(String(bytes, Charsets.UTF_8)) {
+                            buySubTab = BuySubTab.PAYMENT_PAGES
+                        }
+                    }
                     else -> Unit
                 }
             }.onFailure {
@@ -156,32 +167,50 @@ fun HotWalletApp(
             OfflineQrScannerSheet(
                 title = when (purpose) {
                     ScannerPurpose.PAIR_COLD -> "Pair Air-Gapped Cold Vault"
-                    ScannerPurpose.SCAN_PAYMENT_QR -> "Scan BTC / SOL Payment QR"
+                    ScannerPurpose.SCAN_PAYMENT_QR -> "Scan BTC / SOL / Cold On-Ramp QR"
                     ScannerPurpose.SCAN_ADD_ADDRESS -> "Scan BTC / SOL Address to Save"
+                    ScannerPurpose.SCAN_EXPLORER -> "Scan BTC / SOL Address for Live Explorer"
                     ScannerPurpose.SCAN_SIGNED_TX -> "Scan Signed TX from Cold Vault"
+                    ScannerPurpose.SCAN_COLD_ONRAMP -> "Scan Cold Vault On-Ramp QR"
                 },
                 subtitle = when (purpose) {
                     ScannerPurpose.PAIR_COLD -> "Point camera at the Watch-Only Pairing QR on Aegis Cold Vault"
-                    ScannerPurpose.SCAN_PAYMENT_QR -> "Supports plain BTC/SOL addresses, BIP-21 (bitcoin:), and Solana Pay (solana:) QRs"
+                    ScannerPurpose.SCAN_PAYMENT_QR -> "Supports BTC/SOL addresses, BIP-21, Solana Pay, and Cold Vault On-Ramp QRs"
                     ScannerPurpose.SCAN_ADD_ADDRESS -> "Scan any real Bitcoin Mainnet or Solana Mainnet-Beta address QR"
+                    ScannerPurpose.SCAN_EXPLORER -> "Inspect any real BTC (mempool.space) or SOL Mainnet address & balance"
                     ScannerPurpose.SCAN_SIGNED_TX -> "Point camera at the Signed QR displayed by Aegis Cold Vault"
+                    ScannerPurpose.SCAN_COLD_ONRAMP -> "Scan the Air-Gapped Cold On-Ramp QR displayed in Aegis Cold Vault → On-Ramp"
                 },
                 onPayloadScanned = { payload ->
                     activeScanner = null
                     when (purpose) {
                         ScannerPurpose.PAIR_COLD -> viewModel.importColdPairing(payload)
+                        ScannerPurpose.SCAN_COLD_ONRAMP -> {
+                            activeTab = HotTab.BUY
+                            viewModel.importColdOnRampRequest(payload) {
+                                buySubTab = BuySubTab.PAYMENT_PAGES
+                            }
+                        }
                         ScannerPurpose.SCAN_PAYMENT_QR -> {
-                            runCatching { PaymentUriParser.parse(payload) }.onSuccess { parsed ->
-                                val asset = if (parsed.asset == PaymentUriParser.DetectedAsset.BTC) CryptoAsset.BTC else CryptoAsset.SOL
-                                viewModel.updateSendDraft(
-                                    asset = asset,
-                                    recipient = parsed.address,
-                                    amountText = parsed.amountDecimal ?: state.sendDraft.amountText,
-                                    contactLabel = parsed.label
-                                )
-                                activeTab = HotTab.SEND
-                            }.onFailure {
-                                Toast.makeText(context, it.message ?: "Invalid BTC/SOL QR", Toast.LENGTH_LONG).show()
+                            val trimmed = payload.trim()
+                            if (trimmed.startsWith(com.aegis.wallet.core.airgap.AirGapProtocol.PREFIX_COLD_ONRAMP)) {
+                                activeTab = HotTab.BUY
+                                viewModel.importColdOnRampRequest(trimmed) {
+                                    buySubTab = BuySubTab.PAYMENT_PAGES
+                                }
+                            } else {
+                                runCatching { PaymentUriParser.parse(trimmed) }.onSuccess { parsed ->
+                                    val asset = if (parsed.asset == PaymentUriParser.DetectedAsset.BTC) CryptoAsset.BTC else CryptoAsset.SOL
+                                    viewModel.updateSendDraft(
+                                        asset = asset,
+                                        recipient = parsed.address,
+                                        amountText = parsed.amountDecimal ?: state.sendDraft.amountText,
+                                        contactLabel = parsed.label
+                                    )
+                                    activeTab = HotTab.SEND
+                                }.onFailure {
+                                    Toast.makeText(context, it.message ?: "Invalid BTC/SOL QR", Toast.LENGTH_LONG).show()
+                                }
                             }
                         }
                         ScannerPurpose.SCAN_ADD_ADDRESS -> {
@@ -191,10 +220,18 @@ fun HotWalletApp(
                                 Toast.makeText(context, it.message ?: "Invalid BTC/SOL address QR", Toast.LENGTH_LONG).show()
                             }
                         }
+                        ScannerPurpose.SCAN_EXPLORER -> {
+                            activeTab = HotTab.SCAN
+                            viewModel.scanAnyAddressInExplorer(payload)
+                        }
                         ScannerPurpose.SCAN_SIGNED_TX -> viewModel.processSignedFromColdVault(payload, null)
                     }
                 },
-                onImportFileClick = if (purpose == ScannerPurpose.PAIR_COLD || purpose == ScannerPurpose.SCAN_SIGNED_TX) {
+                onImportFileClick = if (
+                    purpose == ScannerPurpose.PAIR_COLD ||
+                    purpose == ScannerPurpose.SCAN_SIGNED_TX ||
+                    purpose == ScannerPurpose.SCAN_COLD_ONRAMP
+                ) {
                     {
                         activeScanner = null
                         fileImportMode = purpose
@@ -243,6 +280,42 @@ fun HotWalletApp(
             return@AegisWalletTheme
         }
 
+        val webCheckout = state.activeWebCheckout
+        if (webCheckout != null) {
+            PayMeGateWebCheckoutOverlay(
+                checkout = webCheckout,
+                isRefreshingStatus = state.isLoadingPayMeGate,
+                onRefreshOrderStatus = { viewModel.refreshPayMeGateOrder(it) },
+                onCopyUrl = { label, url -> copyToClipboard(context, label, url) },
+                onClose = { viewModel.closeInAppCheckout() }
+            )
+            return@AegisWalletTheme
+        }
+
+        if (state.showPaymentChoiceModal) {
+            PaymentChoicePopup(
+                state = state,
+                onCreateOrder = { amt, cur, keys, email, name, asset, autoSync, desc ->
+                    viewModel.createPayMeGateOnRampOrder(
+                        amountDecimal = amt,
+                        currency = cur,
+                        paymentMethodsKeys = keys,
+                        customerEmail = email,
+                        customerFullName = name,
+                        targetAsset = asset,
+                        autoSyncBtcAndSol = autoSync,
+                        customDescription = desc,
+                        openWebViewImmediately = true
+                    )
+                },
+                onSwitchToCreatePage = {
+                    buySubTab = BuySubTab.PAYMENT_PAGES
+                    activeTab = HotTab.BUY
+                },
+                onDismiss = { viewModel.dismissPaymentChoicePopup() }
+            )
+        }
+
         Scaffold(
             containerColor = AegisColors.ObsidianBg,
             bottomBar = {
@@ -260,20 +333,20 @@ fun HotWalletApp(
                         label = { Text("Send") }
                     )
                     NavigationBarItem(
-                        selected = activeTab == HotTab.ADDRESSES,
-                        onClick = { activeTab = HotTab.ADDRESSES },
-                        icon = { Icon(Icons.Default.Contacts, contentDescription = "Addresses") },
-                        label = { Text("Addresses") }
+                        selected = activeTab == HotTab.SCAN,
+                        onClick = { activeTab = HotTab.SCAN },
+                        icon = { Icon(Icons.Default.Search, contentDescription = "Scan") },
+                        label = { Text("Scan") }
                     )
                     NavigationBarItem(
-                        selected = activeTab == HotTab.RECEIVE,
-                        onClick = { activeTab = HotTab.RECEIVE },
-                        icon = { Icon(Icons.Default.QrCode2, contentDescription = "Receive") },
-                        label = { Text("Receive") }
+                        selected = activeTab == HotTab.BUY,
+                        onClick = { activeTab = HotTab.BUY },
+                        icon = { Icon(Icons.Default.CreditCard, contentDescription = "On-Ramp") },
+                        label = { Text("On-Ramp") }
                     )
                     NavigationBarItem(
-                        selected = activeTab == HotTab.SETTINGS,
-                        onClick = { activeTab = HotTab.SETTINGS },
+                        selected = activeTab == HotTab.VAULT,
+                        onClick = { activeTab = HotTab.VAULT },
                         icon = { Icon(Icons.Default.Settings, contentDescription = "Vault") },
                         label = { Text("Vault") }
                     )
@@ -384,73 +457,171 @@ fun HotWalletApp(
                             viewModel.updateSendDraft(asset = asset)
                             activeTab = HotTab.SEND
                         },
-                        onReceive = { activeTab = HotTab.RECEIVE },
-                        onOpenAddresses = { activeTab = HotTab.ADDRESSES },
+                        onReceive = {
+                            vaultSubTab = VaultSubTab.RECEIVE
+                            activeTab = HotTab.VAULT
+                        },
+                        onOpenBuyOnRamp = {
+                            buySubTab = BuySubTab.ON_RAMP_SERVICES
+                            activeTab = HotTab.BUY
+                        },
+                        onOpenPaymentChoice = { viewModel.openPaymentChoicePopup(null) },
+                        onOpenCreatePaymentPage = {
+                            buySubTab = BuySubTab.PAYMENT_PAGES
+                            activeTab = HotTab.BUY
+                        },
+                        onScanAddress = { addr ->
+                            activeTab = HotTab.SCAN
+                            viewModel.scanAnyAddressInExplorer(addr)
+                        },
+                        onOpenAddresses = {
+                            vaultSubTab = VaultSubTab.ADDRESSES
+                            activeTab = HotTab.VAULT
+                        },
                         onCopy = { label, text -> copyToClipboard(context, label, text) }
                     )
                     HotTab.SEND -> SendTab(
                         state = state,
                         viewModel = viewModel,
                         onScanPaymentQr = { activeScanner = ScannerPurpose.SCAN_PAYMENT_QR },
-                        onOpenAddresses = { activeTab = HotTab.ADDRESSES },
+                        onOpenAddresses = {
+                            vaultSubTab = VaultSubTab.ADDRESSES
+                            activeTab = HotTab.VAULT
+                        },
                         onSendBtc = { to, amt, rate, pin -> viewModel.sendBitcoin(to, amt, rate, pin) },
                         onSendSol = { to, amt, pin -> viewModel.sendSolana(to, amt, pin) },
                         onCopyTxId = { txid -> copyToClipboard(context, "Transaction ID", txid) }
                     )
-                    HotTab.ADDRESSES -> AddressesTab(
+                    HotTab.SCAN -> ExplorerScannerTab(
                         state = state,
-                        onAddSavedAddress = { label, asset, addr, note -> viewModel.addSavedAddress(label, asset, addr, note) },
-                        onDeleteSavedAddress = { id -> viewModel.deleteSavedAddress(id) },
-                        onCheckBalance = { entry -> viewModel.checkSavedAddressLiveBalance(entry) },
-                        onSendToSaved = { entry ->
-                            val asset = if (entry.asset == "BTC") CryptoAsset.BTC else CryptoAsset.SOL
-                            viewModel.updateSendDraft(
-                                asset = asset,
-                                recipient = entry.address,
-                                amountText = "",
-                                contactLabel = entry.label
-                            )
+                        onQueryChange = { viewModel.updateScannerQuery(it) },
+                        onScanAddress = { viewModel.scanAnyAddressInExplorer(it) },
+                        onScanCameraQr = { activeScanner = ScannerPurpose.SCAN_EXPLORER },
+                        onSendToAddress = { asset, addr ->
+                            viewModel.updateSendDraft(asset = asset, recipient = addr, amountText = "", clearContactLabel = true)
                             activeTab = HotTab.SEND
                         },
-                        onScanForNewAddress = { cb ->
-                            scannedAddAddressCallback = cb
-                            activeScanner = ScannerPurpose.SCAN_ADD_ADDRESS
+                        onSaveToAddressBook = { asset, addr ->
+                            viewModel.addSavedAddress("Scanned ${asset.name} (${addr.take(6)})", asset, addr, "From Mainnet Scanner")
                         },
-                        onAddNextBtcAddress = { viewModel.addNextBitcoinReceiveAddress() },
-                        onSelectBtcReceive = { idx ->
-                            viewModel.selectActiveBtcReceiveIndex(idx)
-                            activeTab = HotTab.RECEIVE
-                        },
-                        onAddNextHotSolAccount = { pin, label -> viewModel.addNextHotSolanaAccount(pin, label) },
-                        onSelectSolAccount = { idx -> viewModel.selectActiveSolanaAccount(idx) },
                         onCopy = { label, text -> copyToClipboard(context, label, text) }
                     )
-                    HotTab.RECEIVE -> ReceiveTab(
+                    HotTab.BUY -> BuyOnRampTab(
                         state = state,
-                        onSelectBtcIndex = { viewModel.selectActiveBtcReceiveIndex(it) },
-                        onAddNextBtcAddress = { viewModel.addNextBitcoinReceiveAddress() },
-                        onSelectSolAccount = { viewModel.selectActiveSolanaAccount(it) },
+                        activeSubTab = buySubTab,
+                        onSelectSubTab = { buySubTab = it },
+                        onRefreshPayMeGate = { force -> viewModel.refreshPayMeGate(force) },
+                        onSyncMyWallets = { viewModel.syncMyAddressesToPayMeGate() },
+                        onScanColdOnRampQr = { activeScanner = ScannerPurpose.SCAN_COLD_ONRAMP },
+                        onClearColdOnRamp = { viewModel.clearIncomingColdOnRamp() },
+                        onOpenPaymentChoicePopup = { providerKey -> viewModel.openPaymentChoicePopup(providerKey) },
+                        onOpenInAppCheckout = { title, subtitle, url, directUrl, order ->
+                            viewModel.openInAppCheckout(title, subtitle, url, directUrl, order)
+                        },
+                        onCreatePaymentPage = { name, desc, amt, cur, keys, allowOverride, networks, autoSync ->
+                            viewModel.createPayMeGatePaymentPage(
+                                name = name,
+                                description = desc,
+                                amountDecimal = amt,
+                                currency = cur,
+                                paymentMethodsKeys = keys,
+                                allowPriceOverride = allowOverride,
+                                acceptedNetworksLabel = networks,
+                                autoSyncBtcAndSol = autoSync,
+                                openAfterCreate = true
+                            )
+                        },
+                        onTogglePageActive = { viewModel.togglePayMeGatePageActive(it) },
+                        onRefreshOrder = { viewModel.refreshPayMeGateOrder(it) },
+                        onCancelOrder = { viewModel.cancelPayMeGateOrder(it) },
+                        onDismissActiveOrder = { viewModel.dismissActiveCheckoutOrder() },
+                        onOpenSettings = {
+                            vaultSubTab = VaultSubTab.SETTINGS
+                            activeTab = HotTab.VAULT
+                        },
                         onCopy = { label, text -> copyToClipboard(context, label, text) }
                     )
-                    HotTab.SETTINGS -> VaultSettingsTab(
-                        state = state,
-                        onSaveSettings = { viewModel.saveSettings(it) },
-                        onPairColdQr = { activeScanner = ScannerPurpose.PAIR_COLD },
-                        onPairColdFile = {
-                            fileImportMode = ScannerPurpose.PAIR_COLD
-                            openDocLauncher.launch(arrayOf("*/*"))
-                        },
-                        onBroadcastStandaloneQr = { activeScanner = ScannerPurpose.SCAN_SIGNED_TX },
-                        onBroadcastStandaloneFile = {
-                            fileImportMode = ScannerPurpose.SCAN_SIGNED_TX
-                            openDocLauncher.launch(arrayOf("*/*"))
-                        },
-                        onUnpairCold = { viewModel.unpairColdVault() },
-                        onAddHotWallet = { showAddHotOnboarding = true },
-                        onRevealSeed = { pin -> viewModel.revealHotMnemonic(pin) },
-                        onHideSeed = { viewModel.hideHotMnemonic() },
-                        onWipeHot = { viewModel.wipeHotWallet() }
-                    )
+                    HotTab.VAULT -> {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ModeChip(
+                                label = "Receive",
+                                selected = vaultSubTab == VaultSubTab.RECEIVE,
+                                accent = AegisColors.BitcoinOrange,
+                                onClick = { vaultSubTab = VaultSubTab.RECEIVE },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ModeChip(
+                                label = "Addresses",
+                                selected = vaultSubTab == VaultSubTab.ADDRESSES,
+                                accent = AegisColors.SolanaMint,
+                                onClick = { vaultSubTab = VaultSubTab.ADDRESSES },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ModeChip(
+                                label = "Settings",
+                                selected = vaultSubTab == VaultSubTab.SETTINGS,
+                                accent = AegisColors.ColdCyan,
+                                onClick = { vaultSubTab = VaultSubTab.SETTINGS },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        when (vaultSubTab) {
+                            VaultSubTab.RECEIVE -> ReceiveTab(
+                                state = state,
+                                onSelectBtcIndex = { viewModel.selectActiveBtcReceiveIndex(it) },
+                                onAddNextBtcAddress = { viewModel.addNextBitcoinReceiveAddress() },
+                                onSelectSolAccount = { viewModel.selectActiveSolanaAccount(it) },
+                                onCopy = { label, text -> copyToClipboard(context, label, text) }
+                            )
+                            VaultSubTab.ADDRESSES -> AddressesTab(
+                                state = state,
+                                onAddSavedAddress = { label, asset, addr, note -> viewModel.addSavedAddress(label, asset, addr, note) },
+                                onDeleteSavedAddress = { id -> viewModel.deleteSavedAddress(id) },
+                                onCheckBalance = { entry -> viewModel.checkSavedAddressLiveBalance(entry) },
+                                onSendToSaved = { entry ->
+                                    val asset = if (entry.asset == "BTC") CryptoAsset.BTC else CryptoAsset.SOL
+                                    viewModel.updateSendDraft(
+                                        asset = asset,
+                                        recipient = entry.address,
+                                        amountText = "",
+                                        contactLabel = entry.label
+                                    )
+                                    activeTab = HotTab.SEND
+                                },
+                                onScanForNewAddress = { cb ->
+                                    scannedAddAddressCallback = cb
+                                    activeScanner = ScannerPurpose.SCAN_ADD_ADDRESS
+                                },
+                                onAddNextBtcAddress = { viewModel.addNextBitcoinReceiveAddress() },
+                                onSelectBtcReceive = { idx ->
+                                    viewModel.selectActiveBtcReceiveIndex(idx)
+                                    vaultSubTab = VaultSubTab.RECEIVE
+                                },
+                                onAddNextHotSolAccount = { pin, label -> viewModel.addNextHotSolanaAccount(pin, label) },
+                                onSelectSolAccount = { idx -> viewModel.selectActiveSolanaAccount(idx) },
+                                onCopy = { label, text -> copyToClipboard(context, label, text) }
+                            )
+                            VaultSubTab.SETTINGS -> VaultSettingsTab(
+                                state = state,
+                                onSaveSettings = { viewModel.saveSettings(it) },
+                                onPairColdQr = { activeScanner = ScannerPurpose.PAIR_COLD },
+                                onPairColdFile = {
+                                    fileImportMode = ScannerPurpose.PAIR_COLD
+                                    openDocLauncher.launch(arrayOf("*/*"))
+                                },
+                                onBroadcastStandaloneQr = { activeScanner = ScannerPurpose.SCAN_SIGNED_TX },
+                                onBroadcastStandaloneFile = {
+                                    fileImportMode = ScannerPurpose.SCAN_SIGNED_TX
+                                    openDocLauncher.launch(arrayOf("*/*"))
+                                },
+                                onUnpairCold = { viewModel.unpairColdVault() },
+                                onAddHotWallet = { showAddHotOnboarding = true },
+                                onRevealSeed = { pin -> viewModel.revealHotMnemonic(pin) },
+                                onHideSeed = { viewModel.hideHotMnemonic() },
+                                onWipeHot = { viewModel.wipeHotWallet() }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -488,6 +659,10 @@ private fun PortfolioTab(
     state: HotWalletUiState,
     onSendAsset: (CryptoAsset) -> Unit,
     onReceive: () -> Unit,
+    onOpenBuyOnRamp: () -> Unit,
+    onOpenPaymentChoice: () -> Unit,
+    onOpenCreatePaymentPage: () -> Unit,
+    onScanAddress: (String) -> Unit,
     onOpenAddresses: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
@@ -514,15 +689,65 @@ private fun PortfolioTab(
                 color = AegisColors.SolanaMint
             )
             Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(onClick = { onSendAsset(CryptoAsset.BTC) }, modifier = Modifier.weight(1f)) { Text("Send") }
                 OutlinedButton(onClick = onReceive, modifier = Modifier.weight(1f)) { Text("Receive") }
-                OutlinedButton(onClick = onOpenAddresses, modifier = Modifier.weight(1f)) { Text("Addresses") }
+                OutlinedButton(onClick = onOpenBuyOnRamp, modifier = Modifier.weight(1f)) { Text("On-Ramp") }
+            }
+            OutlinedButton(onClick = onOpenAddresses, modifier = Modifier.fillMaxWidth()) {
+                Text("Address Book & My BTC / SOL Addresses")
             }
         }
     }
 
-    // Bitcoin Asset Card
+    // PayMeGate Live On-Ramp & BTC/SOL Payment Page Quick Launcher
+    SectionCard(
+        borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f),
+        backgroundColor = AegisColors.SolanaPurple.copy(alpha = 0.08f)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "PayMeGate On-Ramp & Payment Pages",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = AegisColors.TextPrimary
+                    )
+                    Text(
+                        text = "${state.fiatOnRampMethods.size.takeIf { it > 0 } ?: 19} Fiat On-Ramps (Card, Apple/Google Pay, PayPal, Stripe, Coinbase, Transak) + BTC & SOL Pages",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AegisColors.TextSecondary
+                    )
+                }
+                StatusPill("LIVE", AegisColors.SolanaMint)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onOpenPaymentChoice,
+                    modifier = Modifier.weight(1.15f),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AegisColors.SolanaMint,
+                        contentColor = Color(0xFF041A13)
+                    )
+                ) {
+                    Text("Choose Payment", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = onOpenCreatePaymentPage,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("BTC/SOL Page", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+
+    // Bitcoin Asset Card with 1-tap Copy & Mempool Scan
     SectionCard(borderColor = AegisColors.BitcoinOrange.copy(alpha = 0.45f)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -553,22 +778,38 @@ private fun PortfolioTab(
                 )
             }
             HorizontalDivider(color = AegisColors.BorderSubtle)
-            KeyValueRow(
-                label = "Active Receive (0/${state.activeBtcReceiveIndex})",
-                value = Formatters.shortenAddress(state.activeBtcReceiveAddress),
-                monospace = true
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("BTC Address (0/${state.activeBtcReceiveIndex})", style = MaterialTheme.typography.labelSmall, color = AegisColors.TextMuted)
+                    Text(Formatters.shortenAddress(state.activeBtcReceiveAddress, 12, 10), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
+                }
+                IconButton(onClick = { onCopy("BTC Mainnet Address", state.activeBtcReceiveAddress) }) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy BTC Address", tint = AegisColors.BitcoinOrange)
+                }
+            }
             KeyValueRow(
                 label = "Live Mempool Fees",
                 value = "Eco ${state.btcRecommendedFees.economyFee} • 1h ${state.btcRecommendedFees.hourFee} • Fast ${state.btcRecommendedFees.fastestFee} sat/vB"
             )
-            OutlinedButton(onClick = { onSendAsset(CryptoAsset.BTC) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Send Bitcoin (BTC)")
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { onSendAsset(CryptoAsset.BTC) }, modifier = Modifier.weight(1f)) {
+                    Text("Send BTC")
+                }
+                OutlinedButton(onClick = { onScanAddress(state.activeBtcReceiveAddress) }, modifier = Modifier.weight(1f)) {
+                    Text("Mempool Scan")
+                }
+                OutlinedButton(onClick = { onCopy("BTC Mainnet Address", state.activeBtcReceiveAddress) }) {
+                    Text("Copy")
+                }
             }
         }
     }
 
-    // Solana Asset Card
+    // Solana Asset Card with 1-tap Copy & Solana Scan
     SectionCard(borderColor = AegisColors.SolanaMint.copy(alpha = 0.45f)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -592,14 +833,31 @@ private fun PortfolioTab(
                 color = AegisColors.TextSecondary
             )
             HorizontalDivider(color = AegisColors.BorderSubtle)
-            KeyValueRow(
-                label = state.activeSolAccount?.label ?: "SOL Account #0",
-                value = Formatters.shortenAddress(state.activeSolAddress.orEmpty()),
-                monospace = true
-            )
+            val solAddr = state.activeSolAddress.orEmpty()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(state.activeSolAccount?.label ?: "SOL Account #0", style = MaterialTheme.typography.labelSmall, color = AegisColors.TextMuted)
+                    Text(Formatters.shortenAddress(solAddr, 12, 10), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
+                }
+                IconButton(onClick = { onCopy("SOL Mainnet Address", solAddr) }) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy SOL Address", tint = AegisColors.SolanaMint)
+                }
+            }
             KeyValueRow(label = "Base Validator Fee", value = "5,000 lamports (~0.000005 SOL)")
-            OutlinedButton(onClick = { onSendAsset(CryptoAsset.SOL) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Send Solana (SOL)")
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { onSendAsset(CryptoAsset.SOL) }, modifier = Modifier.weight(1f)) {
+                    Text("Send SOL")
+                }
+                OutlinedButton(onClick = { onScanAddress(solAddr) }, modifier = Modifier.weight(1f)) {
+                    Text("Solana Scan")
+                }
+                OutlinedButton(onClick = { onCopy("SOL Mainnet Address", solAddr) }) {
+                    Text("Copy")
+                }
             }
         }
     }
@@ -1802,6 +2060,8 @@ private fun VaultSettingsTab(
     var solTreasury by remember(state.settings) { mutableStateOf(state.settings.solTreasuryAddress) }
     var customBtcUrl by remember(state.settings) { mutableStateOf(state.settings.customBtcApiUrl) }
     var customSolUrl by remember(state.settings) { mutableStateOf(state.settings.customSolRpcUrl) }
+    var payMeGateKey by remember(state.settings) { mutableStateOf(state.settings.payMeGateApiKey) }
+    var payMeGateEmail by remember(state.settings) { mutableStateOf(state.settings.payMeGateCustomerEmail) }
     var revealPin by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
 
@@ -1838,6 +2098,33 @@ private fun VaultSettingsTab(
                 OutlinedButton(onClick = onBroadcastStandaloneQr, modifier = Modifier.weight(1f)) { Text("Scan Signed QR") }
                 OutlinedButton(onClick = onBroadcastStandaloneFile, modifier = Modifier.weight(1f)) { Text("Import Signed File") }
             }
+        }
+    }
+
+    SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.55f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("PayMeGate On-Ramp API (paymegate.com)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaPurple)
+            Text(
+                text = "Stored locally on this device to call https://api.paymegate.com (X-API-Key). Rotate or update your key anytime below.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AegisColors.TextSecondary
+            )
+            OutlinedTextField(
+                value = payMeGateKey,
+                onValueChange = { payMeGateKey = it },
+                label = { Text("PayMeGate X-API-Key (pmg_live_...)") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = payMeGateEmail,
+                onValueChange = { payMeGateEmail = it },
+                label = { Text("Default Checkout Receipt Email") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 
@@ -1886,12 +2173,14 @@ private fun VaultSettingsTab(
                             btcTreasuryAddress = btcTreasury,
                             solTreasuryAddress = solTreasury,
                             customBtcApiUrl = customBtcUrl,
-                            customSolRpcUrl = customSolUrl
+                            customSolRpcUrl = customSolUrl,
+                            payMeGateApiKey = payMeGateKey,
+                            payMeGateCustomerEmail = payMeGateEmail
                         )
                     )
                 },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Save Treasury & RPC Settings") }
+            ) { Text("Save All Settings") }
         }
     }
 

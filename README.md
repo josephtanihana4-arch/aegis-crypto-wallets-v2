@@ -9,6 +9,29 @@ Two separate, production-oriented Android applications built with shared, verifi
 | **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing) **and** watch-only companion for the Cold Vault (builds unsigned BTC PSBTs & Solana messages, broadcasts after Cold Vault signs) |
 | **Aegis Cold Vault** | `com.aegis.coldvault` | **NONE** (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` explicitly stripped via `tools:node="remove"` + zero networking dependencies) | Strictly air-gapped offline key generator, dual-encrypted vault, human-readable transaction verifier, and offline QR / file signer |
 
+## What's New in v1.4.0
+
+- **Air-Gapped Cold Vault On-Ramp Payment Services (`On-Ramp` tab in Aegis Cold Vault — STILL ZERO `INTERNET` permission!)**:
+  - Build verified **Air-Gapped Cold On-Ramp QR (`AEGIS-ONRAMP:`) & `.onramp.json` File Handoffs** completely offline inside **Aegis Cold Vault** targeting your Cold Bitcoin (`bc1q…`) and Cold Solana addresses—supporting **PayMeGate Fiat On-Ramp Services** (Stripe, Coinbase Pay, Apple Pay, Google Pay, PayPal, Cash App, Venmo, Credit Card, Transak, Topper, Banxa, Revolut), **Pay with Crypto (BTC & SOL)**, **All Methods Combined**, and **Hosted Cold Vault BTC & SOL Payment Pages**, with optional **Ed25519 Cold Vault ownership proof signing**!
+  - Generate standard offline **Bitcoin BIP-21 (`bitcoin:...`)** and **Solana Pay (`solana:...`)** payment/deposit request QRs scannable by any exchange, ATM, or external on-ramp app.
+  - **Seamless Hot Wallet Cold On-Ramp Receiver**: Scan any Cold Vault `AEGIS-ONRAMP:` QR (or import `.onramp.json`) in **Aegis Hot Wallet** to verify the Ed25519 proof & Cold BTC/SOL addresses and launch live PayMeGate Fiat On-Ramp or Hosted Cold Vault BTC & SOL Payment Pages settling straight into air-gapped cold storage.
+- **Cold Vault Offline Trusted Recipient Whitelist (`Keys → Tools`)**: Save trusted Bitcoin Mainnet & Solana Mainnet-Beta addresses offline inside Cold Vault; every unsigned PSBT and Solana TX review on the **Sign TX** tab automatically tags matching outputs as `TRUSTED WHITELIST` vs `UNLISTED EXTERNAL`.
+- **Cold Vault Offline Proof-of-Ownership Signer (`Keys → Tools`)**: Cryptographically sign arbitrary ownership challenge messages completely offline using Bitcoin secp256k1 (`Bitcoin Signed Message`) or Solana Ed25519 keys for exchange/on-ramp whitelisting without exposing your seed online.
+- **Public Release Zero-Secret Packaging**: Public APKs ship with **zero embedded API keys**—configure your own private PayMeGate `X-API-Key` locally inside **Hot Wallet → Vault → Settings** (stays only on your phone).
+
+## What's New in v1.3.0
+
+- **PayMeGate Payment Choice Popup**: Tap **Choose Payment** (from Home or the **On-Ramp** tab) or tap any individual Fiat On-Ramp card to pop up an explicit payment selector where users pick **Fiat On-Ramp Services** (Stripe, Coinbase Pay, Apple Pay, Google Pay, PayPal, Cash App, Venmo, Credit Card, Transak, Topper, Banxa, Revolut & more), **Pay with Crypto (Bitcoin BTC & Solana SOL)**, or **Both Combined**.
+- **Immediately Visible Live Fiat On-Ramp Services (`On-Ramp` tab)**: Dedicated 2-column live provider cards fetched directly from `GET /v1/payment-methods` showing live minimums & fee tiers — separating Fiat On-Ramps cleanly from Crypto checkout so on-ramp services are never buried or hidden behind crypto.
+- **Create Hosted PayMeGate Payment Pages for Solana & BTC (`BTC & SOL Pages`)**: Full live `POST /v1/products`, `GET /v1/products`, and `PATCH /v1/products/{productUUID}` integration creating permanent shareable hosted pages at `https://www.paymegate.com/checkout/{productUUID}` accepting Solana (SOL), Bitcoin (BTC), and/or Fiat On-Ramp cards, with optional custom payer amount, automatic 1-tap BTC & SOL payout wallet sync (`PUT /v1/wallet`), scannable QR codes, and Pause/Activate controls.
+- **In-App Live PayMeGate Checkout WebView**: Newly created On-Ramp orders and BTC/SOL Payment Pages launch immediately inside a full-screen in-app Android WebView (with third-party cookies enabled, deep-link app handoff, direct provider link shortcut, Chrome fallback, and live order status check).
+
+## What's New in v1.2.0
+
+- **1-Tap Copy Address Everywhere**: Instant Copy buttons directly on Home BTC & SOL cards, Receive, Addresses, Scanner results, and Cold Vault public identity & address tabs.
+- **Live Bitcoin Mempool & Solana Mainnet-Beta Scanner (`Scan` tab)**: Paste or QR-scan ANY Bitcoin Mainnet (`bc1q…`, `bc1p…`, `1…`, `3…`) or Solana Mainnet-Beta address (or tap **Check My BTC** / **Check My SOL**) to inspect real live confirmed & unconfirmed mempool balances, live block tip height, UTXOs, SPL & Token-2022 token balances, recent on-chain transactions/signatures, and 1-tap `mempool.space` / `solscan.io` links.
+- **Real PayMeGate API & On-Ramp Services (`Buy` tab)**: Live OpenAPI 3.1.1 integration with `https://api.paymegate.com` (`GET /v1/health`, `GET/PUT /v1/wallet`, `GET /v1/payment-methods`, `POST /v1/orders`, `GET /v1/orders/{uuid}`, `POST /v1/orders/{uuid}/cancel`) supporting 20+ live fiat-to-crypto & crypto on-ramp providers (Stripe, Coinbase Pay, Apple Pay, Google Pay, PayPal, Cash App, Venmo, Transak, Topper, Banxa, Robinhood, Revolut, Card, Crypto), 1-tap BTC & SOL payout wallet sync, hosted checkout launcher + QR, and real-time order status tracking. Configure/rotate your `X-API-Key` anytime in **Vault → Settings**.
+
 ## What's New in v1.1.0
 
 - **Send Crypto Upgrades**: Inline BTC & SOL Address Book contact picker, BIP-21 (`bitcoin:...`) & Solana Pay (`solana:...`) QR auto-fill (address + amount), real `25%` / `50%` / `MAX` sweep buttons (subtracting exact live SegWit miner fees or Solana validator + `$0.0001 USD` service fees), live USD conversion, and an explicit pre-broadcast confirmation screen.

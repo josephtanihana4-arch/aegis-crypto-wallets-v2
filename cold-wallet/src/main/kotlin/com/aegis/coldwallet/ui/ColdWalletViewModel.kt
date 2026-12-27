@@ -7,9 +7,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aegis.coldwallet.data.ColdWalletRepository
+import com.aegis.coldwallet.data.TrustedColdAddress
 import com.aegis.wallet.core.airgap.AirGapProtocol
+import com.aegis.wallet.core.bitcoin.BitcoinSigner
 import com.aegis.wallet.core.bitcoin.Psbt
+import com.aegis.wallet.core.crypto.Base58
 import com.aegis.wallet.core.crypto.Bip39
+import com.aegis.wallet.core.solana.SolanaKeypair
 import com.aegis.wallet.core.solana.SolanaTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,13 +45,34 @@ data class SignedOfflineOutput(
     val fileBytes: ByteArray
 )
 
+data class GeneratedColdOnRamp(
+    val payload: AirGapProtocol.ColdOnRampRequestPayload,
+    val qrPayload: String,
+    val suggestedFileName: String,
+    val fileJsonBytes: ByteArray,
+    val cryptographicallySigned: Boolean
+)
+
+data class OfflineMessageProof(
+    val chainLabel: String,
+    val address: String,
+    val derivationPath: String,
+    val publicKey: String,
+    val message: String,
+    val signature: String,
+    val copyBlock: String
+)
+
 data class ColdWalletUiState(
     val hasVault: Boolean = false,
     val pairingPayload: AirGapProtocol.WatchOnlyPairingPayload? = null,
+    val trustedAddresses: List<TrustedColdAddress> = emptyList(),
     val internetPermissionAbsentVerified: Boolean = true,
     val isBusy: Boolean = false,
     val pendingReview: PendingOfflineReview? = null,
     val signedOutput: SignedOfflineOutput? = null,
+    val generatedOnRamp: GeneratedColdOnRamp? = null,
+    val signedMessageProof: OfflineMessageProof? = null,
     val revealedMnemonic: List<String>? = null,
     val statusBanner: String? = null,
     val errorMessage: String? = null
@@ -68,6 +93,7 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 hasVault = repo.hasVault(),
                 pairingPayload = repo.getPublicPairing(),
+                trustedAddresses = repo.getTrustedAddresses(),
                 internetPermissionAbsentVerified = internetDenied
             )
         }
@@ -88,6 +114,7 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
                         isBusy = false,
                         hasVault = true,
                         pairingPayload = pairing,
+                        trustedAddresses = repo.getTrustedAddresses(),
                         statusBanner = "Air-gapped Cold Vault initialized offline for BTC & SOL Mainnet."
                     )
                 }
@@ -137,6 +164,226 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
         }
+    }
+
+    // ---- Offline Trusted Recipient Whitelist ----
+
+    fun addTrustedAddress(label: String, asset: String, address: String, note: String) {
+        runCatching {
+            repo.addTrustedAddress(label, asset, address, note)
+        }.onSuccess { updated ->
+            _state.update {
+                it.copy(
+                    trustedAddresses = updated,
+                    errorMessage = null,
+                    statusBanner = "Added trusted $asset recipient '$label' to Cold Vault Whitelist"
+                )
+            }
+        }.onFailure { err ->
+            _state.update { it.copy(errorMessage = err.message ?: "Could not save trusted address") }
+        }
+    }
+
+    fun deleteTrustedAddress(id: String) {
+        val updated = repo.deleteTrustedAddress(id)
+        _state.update {
+            it.copy(
+                trustedAddresses = updated,
+                statusBanner = "Removed address from Trusted Whitelist"
+            )
+        }
+    }
+
+    // ---- Air-Gapped Cold Vault On-Ramp & Payment Page Handoff Generator ----
+
+    fun generateColdOnRampRequest(
+        btcIndex: Int,
+        solAccountIndex: Int,
+        targetAsset: String,
+        paymentMode: String,
+        preferredProviderKey: String,
+        amountDecimal: String,
+        currency: String,
+        pageTitle: String,
+        allowCustomAmount: Boolean,
+        pinToAuthenticateOptional: String?
+    ) {
+        val pairing = _state.value.pairingPayload ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    val cleanAmt = amountDecimal.trim()
+                    require(Regex("^[0-9]{1,18}(\\.[0-9]{1,2})?$").matches(cleanAmt) && (cleanAmt.toDoubleOrNull() ?: 0.0) > 0.0) {
+                        "Enter a valid positive amount (e.g. 25.00)"
+                    }
+                    val safeBtcIdx = btcIndex.coerceIn(0, (pairing.btcReceiveCount - 1).coerceAtLeast(0))
+                    val btcAddr = if (safeBtcIdx == 0) {
+                        pairing.btcReceiveAddress0
+                    } else {
+                        BitcoinSigner.deriveWatchOnlyAddress(pairing.btcAccountZpub, 0, safeBtcIdx).first
+                    }
+                    val solAccounts = pairing.resolvedSolanaAccounts()
+                    val solAcct = solAccounts.firstOrNull { it.accountIndex == solAccountIndex } ?: solAccounts.first()
+
+                    var req = AirGapProtocol.ColdOnRampRequestPayload(
+                        version = 1,
+                        vaultLabel = pairing.label,
+                        btcMasterFingerprint = pairing.btcMasterFingerprint,
+                        btcAddress = btcAddr,
+                        btcDerivationPath = "m/84'/0'/0'/0/$safeBtcIdx",
+                        solanaAddress = solAcct.address,
+                        solanaDerivationPath = "m/44'/501'/${solAcct.accountIndex}'/0'",
+                        targetAsset = targetAsset.uppercase(),
+                        paymentMode = paymentMode.uppercase(),
+                        preferredProviderKey = preferredProviderKey.trim().lowercase(),
+                        amountDecimal = cleanAmt,
+                        currency = currency.trim().uppercase(),
+                        pageTitle = pageTitle.trim().take(120),
+                        allowCustomAmount = allowCustomAmount
+                    )
+
+                    var signedProof = false
+                    val pinClean = pinToAuthenticateOptional?.trim().orEmpty()
+                    if (pinClean.isNotEmpty()) {
+                        require(pinClean.length >= 6) { "Enter your 6+ digit Cold Vault PIN to sign the On-Ramp proof (or leave blank for unsigned QR)" }
+                        val sigBase58 = repo.withUnlockedSeed(pinClean) { seed ->
+                            val kp = SolanaKeypair.deriveFromSeed(seed, solAcct.accountIndex)
+                            try {
+                                val sig64 = SolanaKeypair.signMessage(
+                                    AirGapProtocol.canonicalOnRampMessageBytes(req),
+                                    kp.privateSeed32
+                                )
+                                Base58.encode(sig64)
+                            } finally {
+                                kp.wipe()
+                            }
+                        }
+                        req = req.copy(ed25519ProofSignatureBase58 = sigBase58)
+                        require(AirGapProtocol.verifyColdOnRampProof(req)) { "Cold Vault Ed25519 proof self-check failed" }
+                        signedProof = true
+                    }
+
+                    val qrText = AirGapProtocol.encodeColdOnRamp(req)
+                    val fileBytes = AirGapProtocol.json.encodeToString(
+                        AirGapProtocol.ColdOnRampRequestPayload.serializer(),
+                        req
+                    ).toByteArray(Charsets.UTF_8)
+
+                    GeneratedColdOnRamp(
+                        payload = req,
+                        qrPayload = qrText,
+                        suggestedFileName = "aegis_cold_onramp_${System.currentTimeMillis() / 1000}.onramp.json",
+                        fileJsonBytes = fileBytes,
+                        cryptographicallySigned = signedProof
+                    )
+                }
+            }.onSuccess { generated ->
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        generatedOnRamp = generated,
+                        statusBanner = if (generated.cryptographicallySigned) {
+                            "Signed Cold On-Ramp QR ready! Scan it in Aegis Hot Wallet to pay via PayMeGate directly into your Cold Vault."
+                        } else {
+                            "Cold On-Ramp QR ready! Scan it in Aegis Hot Wallet to launch PayMeGate On-Ramp directly into your Cold Vault."
+                        }
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(isBusy = false, errorMessage = err.message ?: "Failed to build Cold On-Ramp request")
+                }
+            }
+        }
+    }
+
+    fun clearGeneratedOnRamp() {
+        _state.update { it.copy(generatedOnRamp = null) }
+    }
+
+    // ---- Offline Cryptographic Proof-of-Ownership Message Signer ----
+
+    fun signProofOfOwnershipMessage(asset: String, accountIndex: Int, message: String, pin: String) {
+        val cleanMsg = message.trim()
+        if (cleanMsg.isEmpty()) {
+            _state.update { it.copy(errorMessage = "Enter a challenge message to sign offline") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    repo.withUnlockedSeed(pin) { seed ->
+                        if (asset.equals("BTC", ignoreCase = true)) {
+                            val proof = BitcoinSigner.signPersonalMessage(cleanMsg, seed, accountIndex)
+                            val block = buildString {
+                                appendLine("Network: Bitcoin Mainnet (BIP-84 P2WPKH)")
+                                appendLine("Address: ${proof.address}")
+                                appendLine("Path: ${proof.derivationPath}")
+                                appendLine("PubKey (hex): ${proof.publicKeyHex}")
+                                appendLine("Message: $cleanMsg")
+                                appendLine("Signature (DER hex): ${proof.signatureDerHex}")
+                            }.trim()
+                            OfflineMessageProof(
+                                chainLabel = "Bitcoin Mainnet (secp256k1 ECDSA)",
+                                address = proof.address,
+                                derivationPath = proof.derivationPath,
+                                publicKey = proof.publicKeyHex,
+                                message = cleanMsg,
+                                signature = proof.signatureDerHex,
+                                copyBlock = block
+                            )
+                        } else {
+                            val kp = SolanaKeypair.deriveFromSeed(seed, accountIndex)
+                            try {
+                                val msgBytes = cleanMsg.toByteArray(Charsets.UTF_8)
+                                val sig64 = SolanaKeypair.signMessage(msgBytes, kp.privateSeed32)
+                                require(SolanaKeypair.verifySignature(msgBytes, sig64, kp.publicKey32)) {
+                                    "Ed25519 self-verification failed"
+                                }
+                                val sigBase58 = Base58.encode(sig64)
+                                val path = "m/44'/501'/$accountIndex'/0'"
+                                val block = buildString {
+                                    appendLine("Network: Solana Mainnet-Beta (Ed25519)")
+                                    appendLine("Address: ${kp.addressBase58}")
+                                    appendLine("Path: $path")
+                                    appendLine("Message: $cleanMsg")
+                                    appendLine("Signature (Base58): $sigBase58")
+                                }.trim()
+                                OfflineMessageProof(
+                                    chainLabel = "Solana Mainnet-Beta (Ed25519)",
+                                    address = kp.addressBase58,
+                                    derivationPath = path,
+                                    publicKey = kp.addressBase58,
+                                    message = cleanMsg,
+                                    signature = sigBase58,
+                                    copyBlock = block
+                                )
+                            } finally {
+                                kp.wipe()
+                            }
+                        }
+                    }
+                }
+            }.onSuccess { proof ->
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        signedMessageProof = proof,
+                        statusBanner = "Offline ${proof.chainLabel} ownership proof signed and verified!"
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(isBusy = false, errorMessage = err.message ?: "Offline message signing failed (check PIN)")
+                }
+            }
+        }
+    }
+
+    fun clearSignedMessageProof() {
+        _state.update { it.copy(signedMessageProof = null) }
     }
 
     fun inspectIncomingUnsigned(rawText: String?, rawBytes: ByteArray?) {
@@ -283,8 +530,11 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 hasVault = false,
                 pairingPayload = null,
+                trustedAddresses = emptyList(),
                 pendingReview = null,
                 signedOutput = null,
+                generatedOnRamp = null,
+                signedMessageProof = null,
                 revealedMnemonic = null,
                 statusBanner = "Cold Vault permanently wiped."
             )

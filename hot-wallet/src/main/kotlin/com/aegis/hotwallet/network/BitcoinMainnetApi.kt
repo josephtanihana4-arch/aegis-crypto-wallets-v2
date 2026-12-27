@@ -39,6 +39,21 @@ data class BitcoinPortfolioSnapshot(
     val recommendedFees: BitcoinRecommendedFees
 )
 
+data class BitcoinMempoolScanResult(
+    val address: String,
+    val scriptTypeName: String,
+    val confirmedSats: Long,
+    val unconfirmedMempoolSats: Long,
+    val totalReceivedSats: Long,
+    val totalSentSats: Long,
+    val confirmedTxCount: Long,
+    val mempoolTxCount: Long,
+    val utxos: List<BitcoinUtxo>,
+    val recentTxs: List<BitcoinTxRecord>,
+    val tipBlockHeight: Long?,
+    val recommendedFees: BitcoinRecommendedFees
+)
+
 /**
  * Live Bitcoin Mainnet Esplora/Mempool REST API client (mempool.space primary + blockstream.info failover).
  */
@@ -66,6 +81,71 @@ class BitcoinMainnetApi(
         val raw = getWithFailover("/address/${address.trim()}/utxo", customBaseUrl)
         val arr = json.parseToJsonElement(raw).jsonArray
         arr.sumOf { el -> el.jsonObject["value"]?.jsonPrimitive?.longOrNull ?: 0L }
+    }
+
+    /**
+     * Full live Bitcoin Mainnet Mempool scanner for ANY valid Bitcoin Mainnet address.
+     */
+    suspend fun scanAddressMempool(
+        rawAddress: String,
+        customBaseUrl: String? = null
+    ): BitcoinMempoolScanResult = withContext(Dispatchers.IO) {
+        val parsed = com.aegis.wallet.core.bitcoin.BitcoinAddress.parseMainnetAddress(rawAddress)
+        val addr = parsed.address
+
+        val statsRaw = getWithFailover("/address/$addr", customBaseUrl)
+        val statsObj = json.parseToJsonElement(statsRaw).jsonObject
+        val chain = statsObj["chain_stats"]?.jsonObject
+        val mempool = statsObj["mempool_stats"]?.jsonObject
+
+        val chainFunded = chain?.get("funded_txo_sum")?.jsonPrimitive?.longOrNull ?: 0L
+        val chainSpent = chain?.get("spent_txo_sum")?.jsonPrimitive?.longOrNull ?: 0L
+        val chainTxCount = chain?.get("tx_count")?.jsonPrimitive?.longOrNull ?: 0L
+
+        val memFunded = mempool?.get("funded_txo_sum")?.jsonPrimitive?.longOrNull ?: 0L
+        val memSpent = mempool?.get("spent_txo_sum")?.jsonPrimitive?.longOrNull ?: 0L
+        val memTxCount = mempool?.get("tx_count")?.jsonPrimitive?.longOrNull ?: 0L
+
+        val utxos = runCatching {
+            val utxoRaw = getWithFailover("/address/$addr/utxo", customBaseUrl)
+            json.parseToJsonElement(utxoRaw).jsonArray.take(30).mapNotNull { el ->
+                val obj = el.jsonObject
+                val txid = obj["txid"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                val vout = obj["vout"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+                val value = obj["value"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+                val confirmed = obj["status"]?.jsonObject?.get("confirmed")?.jsonPrimitive?.booleanOrNull ?: false
+                BitcoinUtxo(txid = txid, vout = vout, valueSats = value, confirmed = confirmed, address = addr)
+            }
+        }.getOrDefault(emptyList())
+
+        val ownSet = setOf(addr)
+        val recentTxs = runCatching {
+            val txsRaw = getWithFailover("/address/$addr/txs", customBaseUrl)
+            json.parseToJsonElement(txsRaw).jsonArray.take(20).map { txEl ->
+                parseTxRecord(txEl.jsonObject, ownSet)
+            }
+        }.getOrDefault(emptyList())
+
+        val tipHeight = runCatching {
+            getWithFailover("/blocks/tip/height", customBaseUrl).trim().toLongOrNull()
+        }.getOrNull()
+
+        val fees = fetchRecommendedFees(customBaseUrl)
+
+        BitcoinMempoolScanResult(
+            address = addr,
+            scriptTypeName = parsed.scriptType.name,
+            confirmedSats = chainFunded - chainSpent,
+            unconfirmedMempoolSats = memFunded - memSpent,
+            totalReceivedSats = chainFunded + memFunded,
+            totalSentSats = chainSpent + memSpent,
+            confirmedTxCount = chainTxCount,
+            mempoolTxCount = memTxCount,
+            utxos = utxos,
+            recentTxs = recentTxs,
+            tipBlockHeight = tipHeight,
+            recommendedFees = fees
+        )
     }
 
     suspend fun fetchPortfolio(

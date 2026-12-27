@@ -9,12 +9,20 @@ import com.aegis.hotwallet.data.HotWalletSettings
 import com.aegis.hotwallet.data.PublicAccountCache
 import com.aegis.hotwallet.data.SavedAddress
 import com.aegis.hotwallet.network.BitcoinMainnetApi
+import com.aegis.hotwallet.network.BitcoinMempoolScanResult
 import com.aegis.hotwallet.network.BitcoinTxRecord
 import com.aegis.hotwallet.network.LiveSpotPrices
+import com.aegis.hotwallet.network.PayMeGateApi
+import com.aegis.hotwallet.network.PayMeGateOrderRecord
+import com.aegis.hotwallet.network.PayMeGatePaymentMethod
+import com.aegis.hotwallet.network.PayMeGateProductPage
+import com.aegis.hotwallet.network.PayMeGateWalletConfig
 import com.aegis.hotwallet.network.PriceOracleApi
+import com.aegis.hotwallet.network.SolanaAddressScanResult
 import com.aegis.hotwallet.network.SolanaMainnetRpc
 import com.aegis.hotwallet.network.SolanaSignatureRecord
 import com.aegis.wallet.core.airgap.AirGapProtocol
+import com.aegis.wallet.core.airgap.PaymentUriParser
 import com.aegis.wallet.core.bitcoin.BitcoinAccountIdentity
 import com.aegis.wallet.core.bitcoin.BitcoinAddress
 import com.aegis.wallet.core.bitcoin.BitcoinRecommendedFees
@@ -61,6 +69,19 @@ data class SendDraft(
     val contactLabel: String? = null
 )
 
+data class ActiveWebCheckout(
+    val title: String,
+    val subtitle: String,
+    val url: String,
+    val directProviderUrl: String? = null,
+    val relatedOrder: PayMeGateOrderRecord? = null
+)
+
+data class IncomingColdOnRamp(
+    val request: AirGapProtocol.ColdOnRampRequestPayload,
+    val signatureVerified: Boolean
+)
+
 data class HotWalletUiState(
     val hasHotWallet: Boolean = false,
     val hotAccount: PublicAccountCache? = null,
@@ -80,6 +101,25 @@ data class HotWalletUiState(
 
     // Pre-filled send draft (from Address Book 1-tap Send or BIP-21 / Solana Pay QR)
     val sendDraft: SendDraft = SendDraft(),
+
+    // Live BTC Mempool & Solana Mainnet Address Scanner
+    val scannerQuery: String = "",
+    val isScanningChain: Boolean = false,
+    val btcMempoolScan: BitcoinMempoolScanResult? = null,
+    val solanaScan: SolanaAddressScanResult? = null,
+
+    // Live PayMeGate API, Fiat On-Ramp Services & Hosted BTC/SOL Payment Pages
+    val isLoadingPayMeGate: Boolean = false,
+    val payMeGateHealthy: Boolean? = null,
+    val payMeGateWallet: PayMeGateWalletConfig? = null,
+    val payMeGateMethods: List<PayMeGatePaymentMethod> = emptyList(),
+    val payMeGatePages: List<PayMeGateProductPage> = emptyList(),
+    val payMeGateOrders: List<PayMeGateOrderRecord> = emptyList(),
+    val activeCheckoutOrder: PayMeGateOrderRecord? = null,
+    val activeWebCheckout: ActiveWebCheckout? = null,
+    val showPaymentChoiceModal: Boolean = false,
+    val preselectedProviderKey: String? = null,
+    val incomingColdOnRamp: IncomingColdOnRamp? = null,
 
     // Live Mainnet market & chain state
     val isRefreshing: Boolean = false,
@@ -163,6 +203,22 @@ data class HotWalletUiState(
     val btcUsdValue: Double get() = (btcTotalSats / 100_000_000.0) * (prices?.btcUsd ?: 0.0)
     val solUsdValue: Double get() = (solLamports / 1_000_000_000.0) * (prices?.solUsd ?: 0.0)
     val totalUsdValue: Double get() = btcUsdValue + solUsdValue
+
+    val fiatOnRampMethods: List<PayMeGatePaymentMethod> get() = payMeGateMethods.filterNot { it.isCrypto }
+    val hasCryptoMethod: Boolean get() = payMeGateMethods.any { it.isCrypto }
+
+    val effectiveOnRampBtcAddress: String
+        get() = incomingColdOnRamp?.request?.btcAddress?.takeIf { it.isNotBlank() } ?: activeBtcReceiveAddress
+
+    val effectiveOnRampSolAddress: String
+        get() = incomingColdOnRamp?.request?.solanaAddress?.takeIf { it.isNotBlank() } ?: activeSolAddress.orEmpty()
+
+    val isColdVaultOnRampTarget: Boolean
+        get() = incomingColdOnRamp != null || activeMode == ActiveWalletMode.COLD_WATCH_ONLY
+
+    val effectiveOnRampVaultLabel: String
+        get() = incomingColdOnRamp?.request?.vaultLabel?.takeIf { it.isNotBlank() }
+            ?: if (activeMode == ActiveWalletMode.COLD_WATCH_ONLY) (pairedColdVault?.label ?: "Cold Vault") else "Hot Wallet"
 }
 
 class HotWalletViewModel(application: Application) : AndroidViewModel(application) {
@@ -170,6 +226,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
     private val btcApi = BitcoinMainnetApi()
     private val solRpc = SolanaMainnetRpc()
     private val priceApi = PriceOracleApi()
+    private val payMeGateApi = PayMeGateApi()
 
     private val _state = MutableStateFlow(HotWalletUiState())
     val state: StateFlow<HotWalletUiState> = _state.asStateFlow()
@@ -183,6 +240,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         val cold = repo.getPairedColdVault()
         val settings = repo.getSettings()
         val saved = repo.getSavedAddresses()
+        val pmgOrders = repo.getPayMeGateOrders()
         val mode = when {
             hotPub != null -> ActiveWalletMode.HOT_SIGNER
             cold != null -> ActiveWalletMode.COLD_WATCH_ONLY
@@ -195,11 +253,15 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                 pairedColdVault = cold,
                 activeMode = mode,
                 settings = settings,
-                savedAddresses = saved
+                savedAddresses = saved,
+                payMeGateOrders = pmgOrders
             )
         }
         if (hotPub != null || cold != null) {
             refreshPortfolio()
+        }
+        if (settings.payMeGateApiKey.isNotBlank()) {
+            refreshPayMeGate()
         }
     }
 
@@ -835,6 +897,476 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         _state.update { it.copy(pendingColdTransfer = null) }
     }
 
+    // ---- Live BTC Mempool & Solana Mainnet Address Scanner ----
+
+    fun updateScannerQuery(query: String) {
+        _state.update { it.copy(scannerQuery = query) }
+    }
+
+    fun scanAnyAddressInExplorer(rawInput: String) {
+        val text = rawInput.trim()
+        if (text.isEmpty()) return
+        val settings = _state.value.settings
+        viewModelScope.launch {
+            _state.update { it.copy(scannerQuery = text, isScanningChain = true, errorMessage = null) }
+            runCatching {
+                val parsed = PaymentUriParser.parse(text)
+                if (parsed.asset == PaymentUriParser.DetectedAsset.BTC) {
+                    val btcRes = btcApi.scanAddressMempool(parsed.address, settings.customBtcApiUrl)
+                    _state.update {
+                        it.copy(
+                            scannerQuery = parsed.address,
+                            isScanningChain = false,
+                            btcMempoolScan = btcRes,
+                            solanaScan = null
+                        )
+                    }
+                } else {
+                    val solRes = solRpc.scanAddress(parsed.address, settings.customSolRpcUrl)
+                    _state.update {
+                        it.copy(
+                            scannerQuery = parsed.address,
+                            isScanningChain = false,
+                            solanaScan = solRes,
+                            btcMempoolScan = null
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isScanningChain = false,
+                        errorMessage = err.message ?: "Unable to scan address on Bitcoin Mempool or Solana Mainnet"
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- Live PayMeGate API, Fiat On-Ramp Services & Hosted BTC/SOL Payment Pages ----
+
+    fun openPaymentChoicePopup(preselectedProviderKey: String? = null) {
+        val current = _state.value
+        _state.update {
+            it.copy(
+                showPaymentChoiceModal = true,
+                preselectedProviderKey = preselectedProviderKey
+            )
+        }
+        if (current.settings.payMeGateApiKey.isNotBlank() && current.payMeGateMethods.isEmpty() && !current.isLoadingPayMeGate) {
+            refreshPayMeGate(false)
+        }
+    }
+
+    fun dismissPaymentChoicePopup() {
+        _state.update { it.copy(showPaymentChoiceModal = false, preselectedProviderKey = null) }
+    }
+
+    /**
+     * Imports an air-gapped Cold Vault On-Ramp QR (`AEGIS-ONRAMP:...`) or `.onramp.json` file,
+     * validates the Bitcoin & Solana Mainnet destination addresses, verifies any Ed25519 Cold Vault
+     * proof signature (rejecting tampered requests), and opens the Payment Choice Popup or Page Creator.
+     */
+    fun importColdOnRampRequest(rawText: String, onOpenPaymentPagesTab: () -> Unit = {}) {
+        runCatching {
+            val decoded = AirGapProtocol.decodeText(rawText)
+            val req = (decoded as? AirGapProtocol.DecodedPayload.ColdOnRampRequest)?.data
+                ?: throw IllegalArgumentException("Expected a Cold Vault On-Ramp QR (AEGIS-ONRAMP:) or .onramp.json file")
+            require(BitcoinAddress.isValidMainnetAddress(req.btcAddress)) {
+                "Invalid Bitcoin Mainnet address in Cold On-Ramp QR"
+            }
+            require(SolanaKeypair.isValidSolanaAddress(req.solanaAddress)) {
+                "Invalid Solana Mainnet address in Cold On-Ramp QR"
+            }
+            val hasSig = req.ed25519ProofSignatureBase58.isNotBlank()
+            val sigVerified = AirGapProtocol.verifyColdOnRampProof(req)
+            if (hasSig && !sigVerified) {
+                throw SecurityException("Cold Vault Ed25519 ownership proof FAILED verification — payload may have been tampered with!")
+            }
+            IncomingColdOnRamp(request = req, signatureVerified = sigVerified)
+        }.onSuccess { incoming ->
+            val req = incoming.request
+            val providerHint = when (req.paymentMode.uppercase()) {
+                "CRYPTO_BTC_SOL" -> "crypto"
+                "BOTH" -> "*"
+                else -> req.preferredProviderKey.takeIf { it.isNotBlank() }
+            }
+            val openPages = req.paymentMode.equals("CREATE_PAGE", ignoreCase = true)
+            _state.update {
+                it.copy(
+                    incomingColdOnRamp = incoming,
+                    showPaymentChoiceModal = !openPages,
+                    preselectedProviderKey = if (openPages) null else providerHint,
+                    errorMessage = null,
+                    statusBanner = if (incoming.signatureVerified) {
+                        "Verified Ed25519-signed Cold Vault On-Ramp request from '${req.vaultLabel}'!"
+                    } else {
+                        "Loaded Cold Vault On-Ramp request from '${req.vaultLabel}' (BTC & SOL destinations ready)."
+                    }
+                )
+            }
+            if (_state.value.settings.payMeGateApiKey.isNotBlank() && _state.value.payMeGateMethods.isEmpty()) {
+                refreshPayMeGate(false)
+            }
+            if (openPages) {
+                onOpenPaymentPagesTab()
+            }
+        }.onFailure { err ->
+            _state.update { it.copy(errorMessage = err.message ?: "Failed to import Cold Vault On-Ramp request") }
+        }
+    }
+
+    fun clearIncomingColdOnRamp() {
+        _state.update { it.copy(incomingColdOnRamp = null) }
+    }
+
+    fun openInAppCheckout(
+        title: String,
+        subtitle: String,
+        url: String,
+        directProviderUrl: String? = null,
+        relatedOrder: PayMeGateOrderRecord? = null
+    ) {
+        if (url.isBlank()) return
+        _state.update {
+            it.copy(
+                activeWebCheckout = ActiveWebCheckout(
+                    title = title,
+                    subtitle = subtitle,
+                    url = url,
+                    directProviderUrl = directProviderUrl?.takeIf { link -> link.isNotBlank() },
+                    relatedOrder = relatedOrder
+                )
+            )
+        }
+    }
+
+    fun closeInAppCheckout() {
+        _state.update { it.copy(activeWebCheckout = null) }
+    }
+
+    fun refreshPayMeGate(forceFetchMethods: Boolean = false) {
+        val apiKey = _state.value.settings.payMeGateApiKey.trim()
+        if (apiKey.isEmpty()) {
+            _state.update {
+                it.copy(
+                    payMeGateHealthy = null,
+                    payMeGateWallet = null,
+                    payMeGateMethods = emptyList(),
+                    payMeGatePages = emptyList()
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
+            val healthJob = async { runCatching { payMeGateApi.checkHealth() }.getOrDefault(false) }
+            val walletJob = async { runCatching { payMeGateApi.getWalletConfig(apiKey) } }
+            val methodsJob = async { runCatching { payMeGateApi.listPaymentMethods(apiKey, forceFetchMethods) } }
+            val pagesJob = async { runCatching { payMeGateApi.listProductPages(apiKey) } }
+
+            val healthy = healthJob.await()
+            val walletRes = walletJob.await()
+            val methodsRes = methodsJob.await()
+            val pagesRes = pagesJob.await()
+            val err = walletRes.exceptionOrNull()?.message
+                ?: methodsRes.exceptionOrNull()?.message
+                ?: pagesRes.exceptionOrNull()?.message
+
+            _state.update { s ->
+                s.copy(
+                    isLoadingPayMeGate = false,
+                    payMeGateHealthy = healthy,
+                    payMeGateWallet = walletRes.getOrNull() ?: s.payMeGateWallet,
+                    payMeGateMethods = methodsRes.getOrNull() ?: s.payMeGateMethods,
+                    payMeGatePages = pagesRes.getOrNull() ?: s.payMeGatePages,
+                    errorMessage = err
+                )
+            }
+        }
+    }
+
+    fun syncMyAddressesToPayMeGate() {
+        val s = _state.value
+        val apiKey = s.settings.payMeGateApiKey.trim()
+        val btcAddr = s.effectiveOnRampBtcAddress.takeIf { it.isNotBlank() }
+        val solAddr = s.effectiveOnRampSolAddress.takeIf { it.isNotBlank() }
+        if (btcAddr == null && solAddr == null) return
+
+        viewModelScope.launch {
+            _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
+            runCatching {
+                payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr)
+            }.onSuccess { updated ->
+                val targetLabel = if (s.isColdVaultOnRampTarget) "Cold Vault (${s.effectiveOnRampVaultLabel})" else "Aegis Hot Wallet"
+                _state.update {
+                    it.copy(
+                        isLoadingPayMeGate = false,
+                        payMeGateWallet = updated,
+                        statusBanner = "Synced $targetLabel BTC & SOL Mainnet payout addresses to PayMeGate!"
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isLoadingPayMeGate = false,
+                        errorMessage = err.message ?: "Failed to sync payout wallets with PayMeGate"
+                    )
+                }
+            }
+        }
+    }
+
+    fun createPayMeGateOnRampOrder(
+        amountDecimal: String,
+        currency: String,
+        paymentMethodsKeys: List<String>,
+        customerEmail: String,
+        customerFullName: String,
+        targetAsset: CryptoAsset,
+        autoSyncBtcAndSol: Boolean = false,
+        customDescription: String? = null,
+        openWebViewImmediately: Boolean = true
+    ) {
+        val s = _state.value
+        val apiKey = s.settings.payMeGateApiKey.trim()
+        val btcAddr = s.effectiveOnRampBtcAddress.takeIf { it.isNotBlank() }
+        val solAddr = s.effectiveOnRampSolAddress.takeIf { it.isNotBlank() }
+        val targetAddr = if (targetAsset == CryptoAsset.BTC) btcAddr.orEmpty() else solAddr.orEmpty()
+
+        viewModelScope.launch {
+            _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null, statusBanner = null) }
+            runCatching {
+                var latestWallet = s.payMeGateWallet
+                if (autoSyncBtcAndSol && (btcAddr != null || solAddr != null)) {
+                    latestWallet = payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr)
+                }
+                val cleanEmail = customerEmail.trim()
+                if (cleanEmail.isNotEmpty() && cleanEmail != s.settings.payMeGateCustomerEmail) {
+                    val updatedSettings = s.settings.copy(payMeGateCustomerEmail = cleanEmail)
+                    repo.saveSettings(updatedSettings)
+                    _state.update { it.copy(settings = updatedSettings) }
+                }
+                val order = payMeGateApi.createOnRampOrder(
+                    apiKey = apiKey,
+                    amountDecimal = amountDecimal,
+                    currency = currency,
+                    paymentMethodsKeys = paymentMethodsKeys,
+                    customerEmail = cleanEmail,
+                    customerFullName = customerFullName.takeIf { it.isNotBlank() },
+                    targetAsset = targetAsset.name,
+                    targetAddress = targetAddr,
+                    description = customDescription
+                )
+                order to latestWallet
+            }.onSuccess { (order, latestWallet) ->
+                val updatedOrders = repo.upsertPayMeGateOrder(order)
+                val singleConcreteProvider = order.paymentMethodsKeys.size == 1 && order.paymentMethodsKeys.first() != "*"
+                val directUrl = if (singleConcreteProvider && order.directPaymentLink.isNotBlank()) {
+                    order.directPaymentLink
+                } else {
+                    null
+                }
+                val destPrefix = if (s.isColdVaultOnRampTarget) "Cold Vault • " else ""
+                val checkoutTitle = if (order.paymentMethodsKeys == listOf("crypto")) {
+                    "${destPrefix}Pay with Crypto (BTC / SOL)"
+                } else if (singleConcreteProvider) {
+                    val key = order.paymentMethodsKeys.first()
+                    val label = _state.value.payMeGateMethods.firstOrNull { it.key == key }?.displayName ?: key
+                    "${destPrefix}On-Ramp • $label"
+                } else {
+                    "${destPrefix}PayMeGate Live Checkout"
+                }
+                _state.update { st ->
+                    st.copy(
+                        isLoadingPayMeGate = false,
+                        payMeGateWallet = latestWallet ?: st.payMeGateWallet,
+                        payMeGateOrders = updatedOrders,
+                        activeCheckoutOrder = order,
+                        showPaymentChoiceModal = false,
+                        preselectedProviderKey = null,
+                        activeWebCheckout = if (openWebViewImmediately && order.checkoutUrl.isNotBlank()) {
+                            ActiveWebCheckout(
+                                title = checkoutTitle,
+                                subtitle = "${order.amount} ${order.currency} • Order ${order.orderUUID.take(8)}…",
+                                url = order.checkoutUrl,
+                                directProviderUrl = directUrl,
+                                relatedOrder = order
+                            )
+                        } else {
+                            st.activeWebCheckout
+                        },
+                        statusBanner = "Live PayMeGate order ${order.orderUUID.take(8)}… ready (${order.amount} ${order.currency})"
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isLoadingPayMeGate = false,
+                        errorMessage = err.message ?: "Failed to create PayMeGate order"
+                    )
+                }
+            }
+        }
+    }
+
+    fun createPayMeGatePaymentPage(
+        name: String,
+        description: String,
+        amountDecimal: String,
+        currency: String,
+        paymentMethodsKeys: List<String>,
+        allowPriceOverride: Boolean,
+        acceptedNetworksLabel: String,
+        autoSyncBtcAndSol: Boolean,
+        openAfterCreate: Boolean = true
+    ) {
+        val s = _state.value
+        val apiKey = s.settings.payMeGateApiKey.trim()
+        val btcAddr = s.effectiveOnRampBtcAddress.takeIf { it.isNotBlank() }
+        val solAddr = s.effectiveOnRampSolAddress.takeIf { it.isNotBlank() }
+
+        viewModelScope.launch {
+            _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null, statusBanner = null) }
+            runCatching {
+                var latestWallet = s.payMeGateWallet
+                if (autoSyncBtcAndSol && (btcAddr != null || solAddr != null)) {
+                    latestWallet = payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr)
+                }
+                val page = payMeGateApi.createProductPage(
+                    apiKey = apiKey,
+                    name = name,
+                    description = description,
+                    amountDecimal = amountDecimal,
+                    currency = currency,
+                    paymentMethodsKeys = paymentMethodsKeys,
+                    allowPriceOverride = allowPriceOverride,
+                    btcAddress = btcAddr,
+                    solAddress = solAddr,
+                    acceptedNetworksLabel = acceptedNetworksLabel
+                )
+                page to latestWallet
+            }.onSuccess { (page, latestWallet) ->
+                _state.update { st ->
+                    val mergedPages = listOf(page) + st.payMeGatePages.filterNot { it.productUUID == page.productUUID }
+                    st.copy(
+                        isLoadingPayMeGate = false,
+                        payMeGateWallet = latestWallet ?: st.payMeGateWallet,
+                        payMeGatePages = mergedPages,
+                        activeWebCheckout = if (openAfterCreate && page.checkoutUrl.isNotBlank()) {
+                            ActiveWebCheckout(
+                                title = page.name,
+                                subtitle = "Hosted PayMeGate Page (${page.amount} ${page.currency}) • $acceptedNetworksLabel",
+                                url = page.checkoutUrl
+                            )
+                        } else {
+                            st.activeWebCheckout
+                        },
+                        statusBanner = "Created live PayMeGate Payment Page '${page.name}'!"
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isLoadingPayMeGate = false,
+                        errorMessage = err.message ?: "Failed to create PayMeGate Payment Page"
+                    )
+                }
+            }
+        }
+    }
+
+    fun togglePayMeGatePageActive(page: PayMeGateProductPage) {
+        val apiKey = _state.value.settings.payMeGateApiKey.trim()
+        viewModelScope.launch {
+            _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
+            runCatching {
+                payMeGateApi.setProductPageActive(apiKey, page.productUUID, !page.active)
+            }.onSuccess { updatedPage ->
+                _state.update { st ->
+                    st.copy(
+                        isLoadingPayMeGate = false,
+                        payMeGatePages = st.payMeGatePages.map {
+                            if (it.productUUID == updatedPage.productUUID) updatedPage else it
+                        },
+                        statusBanner = "Payment Page '${updatedPage.name}' is now ${if (updatedPage.active) "ACTIVE" else "PAUSED"}"
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isLoadingPayMeGate = false,
+                        errorMessage = err.message ?: "Failed to update payment page status"
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshPayMeGateOrder(order: PayMeGateOrderRecord) {
+        val apiKey = _state.value.settings.payMeGateApiKey.trim()
+        viewModelScope.launch {
+            _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
+            runCatching {
+                payMeGateApi.getOrder(apiKey, order.orderUUID, order.targetAsset, order.targetAddress)
+            }.onSuccess { fresh ->
+                val updated = repo.upsertPayMeGateOrder(fresh)
+                _state.update { s ->
+                    val updatedWeb = s.activeWebCheckout?.let { web ->
+                        if (web.relatedOrder?.orderUUID == fresh.orderUUID) web.copy(relatedOrder = fresh) else web
+                    }
+                    s.copy(
+                        isLoadingPayMeGate = false,
+                        payMeGateOrders = updated,
+                        activeCheckoutOrder = if (s.activeCheckoutOrder?.orderUUID == fresh.orderUUID) fresh else s.activeCheckoutOrder,
+                        activeWebCheckout = updatedWeb,
+                        statusBanner = "Order ${fresh.orderUUID.take(8)}… status: ${fresh.status}${fresh.provisioningStatus.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""}"
+                    )
+                }
+                if (fresh.status.equals("PAID", ignoreCase = true)) {
+                    refreshPortfolio()
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(isLoadingPayMeGate = false, errorMessage = err.message ?: "Order lookup failed") }
+            }
+        }
+    }
+
+    fun cancelPayMeGateOrder(order: PayMeGateOrderRecord) {
+        val apiKey = _state.value.settings.payMeGateApiKey.trim()
+        viewModelScope.launch {
+            _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
+            runCatching {
+                payMeGateApi.cancelOrder(apiKey, order.orderUUID)
+            }.onSuccess { cancelled ->
+                val merged = cancelled.copy(
+                    orderUUID = cancelled.orderUUID.ifBlank { order.orderUUID },
+                    amount = cancelled.amount.ifBlank { order.amount },
+                    currency = cancelled.currency.ifBlank { order.currency },
+                    status = cancelled.status.ifBlank { "CANCELLED" },
+                    targetAsset = cancelled.targetAsset.ifBlank { order.targetAsset },
+                    targetAddress = cancelled.targetAddress.ifBlank { order.targetAddress }
+                )
+                val updated = repo.upsertPayMeGateOrder(merged)
+                _state.update { s ->
+                    s.copy(
+                        isLoadingPayMeGate = false,
+                        payMeGateOrders = updated,
+                        activeCheckoutOrder = if (s.activeCheckoutOrder?.orderUUID == merged.orderUUID) null else s.activeCheckoutOrder,
+                        activeWebCheckout = if (s.activeWebCheckout?.relatedOrder?.orderUUID == merged.orderUUID) null else s.activeWebCheckout,
+                        statusBanner = "Order ${merged.orderUUID.take(8)}… cancelled"
+                    )
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(isLoadingPayMeGate = false, errorMessage = err.message ?: "Cancel failed") }
+            }
+        }
+    }
+
+    fun dismissActiveCheckoutOrder() {
+        _state.update { it.copy(activeCheckoutOrder = null) }
+    }
+
     fun saveSettings(newSettings: HotWalletSettings) {
         val btcTreasury = newSettings.btcTreasuryAddress.trim()
         val solTreasury = newSettings.solTreasuryAddress.trim()
@@ -850,7 +1382,9 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             btcTreasuryAddress = btcTreasury,
             solTreasuryAddress = solTreasury,
             customBtcApiUrl = newSettings.customBtcApiUrl.trim(),
-            customSolRpcUrl = newSettings.customSolRpcUrl.trim()
+            customSolRpcUrl = newSettings.customSolRpcUrl.trim(),
+            payMeGateApiKey = newSettings.payMeGateApiKey.trim(),
+            payMeGateCustomerEmail = newSettings.payMeGateCustomerEmail.trim()
         )
         repo.saveSettings(cleaned)
         _state.update {
@@ -861,6 +1395,9 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         refreshPortfolio()
+        if (cleaned.payMeGateApiKey.isNotBlank()) {
+            refreshPayMeGate()
+        }
     }
 
     fun revealHotMnemonic(pin: String) {

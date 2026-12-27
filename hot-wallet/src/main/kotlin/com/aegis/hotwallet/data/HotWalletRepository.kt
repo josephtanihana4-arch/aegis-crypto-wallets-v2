@@ -34,7 +34,9 @@ data class HotWalletSettings(
     val btcTreasuryAddress: String = "",
     val solTreasuryAddress: String = "",
     val customBtcApiUrl: String = "",
-    val customSolRpcUrl: String = ""
+    val customSolRpcUrl: String = "",
+    val payMeGateApiKey: String = "",
+    val payMeGateCustomerEmail: String = ""
 )
 
 @Serializable
@@ -89,12 +91,33 @@ class HotWalletRepository(context: Context) {
     }
 
     fun getSettings(): HotWalletSettings {
-        val raw = prefs.getString(KEY_SETTINGS, null) ?: return HotWalletSettings()
-        return runCatching { json.decodeFromString<HotWalletSettings>(raw) }.getOrDefault(HotWalletSettings())
+        val raw = prefs.getString(KEY_SETTINGS, null)
+        val parsed = if (raw != null) {
+            runCatching { json.decodeFromString<HotWalletSettings>(raw) }.getOrDefault(HotWalletSettings())
+        } else {
+            HotWalletSettings()
+        }
+        val effectiveKey = parsed.payMeGateApiKey.ifBlank { com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY }
+        return parsed.copy(payMeGateApiKey = effectiveKey)
     }
 
     fun saveSettings(settings: HotWalletSettings) {
         prefs.edit().putString(KEY_SETTINGS, json.encodeToString(settings)).apply()
+    }
+
+    fun getPayMeGateOrders(): List<com.aegis.hotwallet.network.PayMeGateOrderRecord> {
+        val raw = prefs.getString(KEY_PAYMEGATE_ORDERS, null) ?: return emptyList()
+        return runCatching {
+            json.decodeFromString<List<com.aegis.hotwallet.network.PayMeGateOrderRecord>>(raw)
+        }.getOrDefault(emptyList())
+    }
+
+    fun upsertPayMeGateOrder(order: com.aegis.hotwallet.network.PayMeGateOrderRecord): List<com.aegis.hotwallet.network.PayMeGateOrderRecord> {
+        val list = getPayMeGateOrders().filterNot { it.orderUUID == order.orderUUID }.toMutableList()
+        list.add(0, order)
+        val trimmed = list.take(30)
+        prefs.edit().putString(KEY_PAYMEGATE_ORDERS, json.encodeToString(trimmed)).apply()
+        return trimmed
     }
 
     // ---- Saved BTC & SOL Address Book ----
@@ -235,5 +258,6 @@ class HotWalletRepository(context: Context) {
         private const val KEY_COLD_PAIRED = "cold_paired_watch_v1"
         private const val KEY_SETTINGS = "hot_settings_v1"
         private const val KEY_ADDRESS_BOOK = "saved_address_book_v1"
+        private const val KEY_PAYMEGATE_ORDERS = "paymegate_orders_v1"
     }
 }

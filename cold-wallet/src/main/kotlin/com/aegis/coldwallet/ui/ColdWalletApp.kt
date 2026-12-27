@@ -1,5 +1,8 @@
 package com.aegis.coldwallet.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +24,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AirplanemodeActive
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.QrCode2
@@ -31,6 +37,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -69,7 +76,7 @@ import com.aegis.wallet.ui.qr.StaticQrImage
 import com.aegis.wallet.ui.theme.AegisColors
 import com.aegis.wallet.ui.theme.AegisWalletTheme
 
-private enum class ColdTab { SIGN, PAIR_KEYS, SECURITY }
+private enum class ColdTab { SIGN, ON_RAMP, PAIR_KEYS, SECURITY }
 private enum class ColdSetupStep { CHOOSE, SHOW_SEED, IMPORT_SEED }
 
 @Composable
@@ -145,10 +152,16 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                         label = { Text("Sign TX") }
                     )
                     NavigationBarItem(
+                        selected = activeTab == ColdTab.ON_RAMP,
+                        onClick = { activeTab = ColdTab.ON_RAMP },
+                        icon = { Icon(Icons.Default.CreditCard, contentDescription = "On-Ramp") },
+                        label = { Text("On-Ramp") }
+                    )
+                    NavigationBarItem(
                         selected = activeTab == ColdTab.PAIR_KEYS,
                         onClick = { activeTab = ColdTab.PAIR_KEYS },
-                        icon = { Icon(Icons.Default.QrCode2, contentDescription = "Pair & Keys") },
-                        label = { Text("Pair / Keys") }
+                        icon = { Icon(Icons.Default.QrCode2, contentDescription = "Keys & Tools") },
+                        label = { Text("Keys") }
                     )
                     NavigationBarItem(
                         selected = activeTab == ColdTab.SECURITY,
@@ -207,6 +220,7 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                         state = state,
                         onScanQr = { showScanner = true },
                         onImportFile = { openUnsignedLauncher.launch(arrayOf("*/*")) },
+                        onOpenOnRamp = { activeTab = ColdTab.ON_RAMP },
                         onApproveSign = { pin -> viewModel.approveAndSignOffline(pin) },
                         onExportSignedFile = { output ->
                             pendingSaveBytes = output.fileBytes
@@ -214,10 +228,43 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                         },
                         onResetFlow = { viewModel.clearReviewAndSignedOutput() }
                     )
+                    ColdTab.ON_RAMP -> ColdOnRampTab(
+                        state = state,
+                        pairing = state.pairingPayload!!,
+                        onGenerateColdOnRamp = { btcIdx, solIdx, asset, mode, provider, amt, cur, title, customAmt, pinOpt ->
+                            viewModel.generateColdOnRampRequest(
+                                btcIndex = btcIdx,
+                                solAccountIndex = solIdx,
+                                targetAsset = asset,
+                                paymentMode = mode,
+                                preferredProviderKey = provider,
+                                amountDecimal = amt,
+                                currency = cur,
+                                pageTitle = title,
+                                allowCustomAmount = customAmt,
+                                pinToAuthenticateOptional = pinOpt
+                            )
+                        },
+                        onExportOnRampFile = { gen ->
+                            pendingSaveBytes = gen.fileJsonBytes
+                            saveFileLauncher.launch(gen.suggestedFileName)
+                        },
+                        onClearGeneratedOnRamp = { viewModel.clearGeneratedOnRamp() },
+                        onCopy = { label, text -> copyColdAddress(context, label, text) }
+                    )
                     ColdTab.PAIR_KEYS -> ColdPairAndKeysTab(
+                        state = state,
                         pairing = state.pairingPayload!!,
                         onAddBtcAddress = { viewModel.addNextBitcoinAddress() },
                         onAddSolAccount = { pin, label -> viewModel.addNextSolanaAccount(pin, label) },
+                        onAddTrustedAddress = { label, asset, addr, note ->
+                            viewModel.addTrustedAddress(label, asset, addr, note)
+                        },
+                        onDeleteTrustedAddress = { id -> viewModel.deleteTrustedAddress(id) },
+                        onSignMessageProof = { asset, idx, msg, pin ->
+                            viewModel.signProofOfOwnershipMessage(asset, idx, msg, pin)
+                        },
+                        onClearMessageProof = { viewModel.clearSignedMessageProof() },
                         onExportPairingFile = { payload ->
                             val jsonBytes = AirGapProtocol.json.encodeToString(
                                 AirGapProtocol.WatchOnlyPairingPayload.serializer(),
@@ -459,6 +506,7 @@ private fun ColdSignTab(
     state: ColdWalletUiState,
     onScanQr: () -> Unit,
     onImportFile: () -> Unit,
+    onOpenOnRamp: () -> Unit,
     onApproveSign: (String) -> Unit,
     onExportSignedFile: (SignedOfflineOutput) -> Unit,
     onResetFlow: () -> Unit
@@ -514,14 +562,31 @@ private fun ColdSignTab(
                         HorizontalDivider(color = AegisColors.BorderSubtle)
                         Text("Decoded Outputs (Direct from Raw PSBT Binary):", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
                         ins.outputs.forEachIndexed { idx, outp ->
+                            val trustedMatch = if (!outp.isChangeToSelf) {
+                                state.trustedAddresses.firstOrNull {
+                                    it.asset == "BTC" && it.address.equals(outp.address, ignoreCase = true)
+                                }
+                            } else null
                             SectionCard(
                                 backgroundColor = Color(0xFF142033),
-                                borderColor = if (outp.isChangeToSelf) AegisColors.SuccessGreen else AegisColors.BitcoinOrange
+                                borderColor = when {
+                                    outp.isChangeToSelf -> AegisColors.SuccessGreen
+                                    trustedMatch != null -> AegisColors.ColdCyan
+                                    else -> AegisColors.BitcoinOrange
+                                }
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     StatusPill(
-                                        text = if (outp.isChangeToSelf) "OUTPUT #${idx + 1}: CHANGE → YOUR COLD VAULT" else "OUTPUT #${idx + 1}: EXTERNAL RECIPIENT (${outp.scriptType.name})",
-                                        color = if (outp.isChangeToSelf) AegisColors.SuccessGreen else AegisColors.BitcoinOrange
+                                        text = when {
+                                            outp.isChangeToSelf -> "OUTPUT #${idx + 1}: CHANGE → YOUR COLD VAULT"
+                                            trustedMatch != null -> "OUTPUT #${idx + 1}: TRUSTED WHITELIST (${trustedMatch.label})"
+                                            else -> "OUTPUT #${idx + 1}: UNLISTED EXTERNAL (${outp.scriptType.name})"
+                                        },
+                                        color = when {
+                                            outp.isChangeToSelf -> AegisColors.SuccessGreen
+                                            trustedMatch != null -> AegisColors.ColdCyan
+                                            else -> AegisColors.BitcoinOrange
+                                        }
                                     )
                                     Text(outp.address, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
                                     Text("${Formatters.formatBtc(outp.valueSats)} (${outp.valueSats} sats)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
@@ -555,14 +620,21 @@ private fun ColdSignTab(
                         HorizontalDivider(color = AegisColors.BorderSubtle)
                         Text("Decoded Transfers (Direct from Raw Solana Wire Message):", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
                         ins.transfers.forEachIndexed { idx, tr ->
+                            val trustedMatch = state.trustedAddresses.firstOrNull {
+                                it.asset == "SOL" && it.address == tr.toAddress
+                            }
                             SectionCard(
                                 backgroundColor = Color(0xFF142033),
-                                borderColor = AegisColors.SolanaMint.copy(alpha = 0.6f)
+                                borderColor = if (trustedMatch != null) AegisColors.ColdCyan else AegisColors.SolanaMint.copy(alpha = 0.6f)
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     StatusPill(
-                                        text = if (idx == 0) "TRANSFER #1: RECIPIENT" else "TRANSFER #${idx + 1}: SERVICE FEE / SECONDARY",
-                                        color = AegisColors.SolanaMint
+                                        text = when {
+                                            trustedMatch != null -> "TRANSFER #${idx + 1}: TRUSTED (${trustedMatch.label})"
+                                            idx == 0 -> "TRANSFER #1: UNLISTED RECIPIENT"
+                                            else -> "TRANSFER #${idx + 1}: SERVICE FEE / SECONDARY"
+                                        },
+                                        color = if (trustedMatch != null) AegisColors.ColdCyan else AegisColors.SolanaMint
                                     )
                                     Text("To: ${tr.toAddress}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
                                     Text("${Formatters.formatSol(tr.lamports)} (${tr.lamports} lamports)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
@@ -592,7 +664,7 @@ private fun ColdSignTab(
 
     // Idle Signer Home
     SectionCard(borderColor = AegisColors.ColdCyan.copy(alpha = 0.55f)) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 text = "Offline Transaction Signer",
                 style = MaterialTheme.typography.titleLarge,
@@ -600,7 +672,7 @@ private fun ColdSignTab(
                 color = AegisColors.TextPrimary
             )
             Text(
-                text = "Create an unsigned Bitcoin Mainnet BIP-174 PSBT or Solana Mainnet-Beta transaction in Aegis Hot Wallet, then scan its QR code or open its file here to inspect and sign completely offline.",
+                text = "Inspect and sign Bitcoin Mainnet BIP-174 PSBTs and Solana Mainnet-Beta transactions 100% offline, with automatic Trusted Whitelist checks.",
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
@@ -618,10 +690,20 @@ private fun ColdSignTab(
             ) {
                 Text("Import Unsigned .psbt / .soltx.json File")
             }
+            OutlinedButton(
+                onClick = onOpenOnRamp,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = AegisColors.SolanaMint)
+            ) {
+                Icon(Icons.Default.CreditCard, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Cold Vault On-Ramp Payment Services →")
+            }
         }
     }
 
     state.pairingPayload?.let { p ->
+        val ctx = LocalContext.current
         SectionCard {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Active Cold Vault Public Identity", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
@@ -629,6 +711,17 @@ private fun ColdSignTab(
                 KeyValueRow("BTC Receive (bc1q)", Formatters.shortenAddress(p.btcReceiveAddress0), monospace = true)
                 KeyValueRow("BTC Change (bc1q)", Formatters.shortenAddress(p.btcChangeAddress0), monospace = true)
                 KeyValueRow("SOL Mainnet", Formatters.shortenAddress(p.solanaAddress), monospace = true)
+                KeyValueRow("Trusted Whitelist", "${state.trustedAddresses.size} saved recipient(s)")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { copyColdAddress(ctx, "Cold BTC Address", p.btcReceiveAddress0) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Copy BTC") }
+                    OutlinedButton(
+                        onClick = { copyColdAddress(ctx, "Cold SOL Address", p.solanaAddress) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Copy SOL") }
+                }
             }
         }
     }
@@ -636,11 +729,17 @@ private fun ColdSignTab(
 
 @Composable
 private fun ColdPairAndKeysTab(
+    state: ColdWalletUiState,
     pairing: AirGapProtocol.WatchOnlyPairingPayload,
     onAddBtcAddress: () -> Unit,
     onAddSolAccount: (String, String) -> Unit,
+    onAddTrustedAddress: (String, String, String, String) -> Unit,
+    onDeleteTrustedAddress: (String) -> Unit,
+    onSignMessageProof: (String, Int, String, String) -> Unit,
+    onClearMessageProof: () -> Unit,
     onExportPairingFile: (AirGapProtocol.WatchOnlyPairingPayload) -> Unit
 ) {
+    val ctx = LocalContext.current
     val qrPayload = remember(pairing) { AirGapProtocol.encodeWatchPairing(pairing) }
     var viewMode by remember { mutableStateOf("PAIR") }
     var selectedBtcIdx by remember(pairing.btcReceiveCount) { mutableIntStateOf(0) }
@@ -650,9 +749,34 @@ private fun ColdPairAndKeysTab(
     var newSolPin by remember { mutableStateOf("") }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { viewMode = "PAIR" }, modifier = Modifier.weight(1f)) { Text("Pairing QR") }
-        OutlinedButton(onClick = { viewMode = "BTC" }, modifier = Modifier.weight(1f)) { Text("BTC (${pairing.btcReceiveCount})") }
-        OutlinedButton(onClick = { viewMode = "SOL" }, modifier = Modifier.weight(1f)) { Text("SOL (${pairing.resolvedSolanaAccounts().size})") }
+        ColdChipButton(
+            label = "Pair QR",
+            selected = viewMode == "PAIR",
+            accent = AegisColors.ColdCyan,
+            onClick = { viewMode = "PAIR" },
+            modifier = Modifier.weight(1f)
+        )
+        ColdChipButton(
+            label = "BTC (${pairing.btcReceiveCount})",
+            selected = viewMode == "BTC",
+            accent = AegisColors.BitcoinOrange,
+            onClick = { viewMode = "BTC" },
+            modifier = Modifier.weight(1f)
+        )
+        ColdChipButton(
+            label = "SOL (${pairing.resolvedSolanaAccounts().size})",
+            selected = viewMode == "SOL",
+            accent = AegisColors.SolanaMint,
+            onClick = { viewMode = "SOL" },
+            modifier = Modifier.weight(1f)
+        )
+        ColdChipButton(
+            label = "Tools",
+            selected = viewMode == "TOOLS",
+            accent = AegisColors.SolanaPurple,
+            onClick = { viewMode = "TOOLS" },
+            modifier = Modifier.weight(1f)
+        )
     }
 
     when (viewMode) {
@@ -681,6 +805,10 @@ private fun ColdPairAndKeysTab(
                     StaticQrImage(content = btcAddresses[safeIdx])
                     Text(btcAddresses[safeIdx], style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
                     Text("Path: m/84'/0'/0'/0/$safeIdx • Fingerprint: ${pairing.btcMasterFingerprint}", style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
+                    OutlinedButton(
+                        onClick = { copyColdAddress(ctx, "Cold BTC Address #$safeIdx", btcAddresses[safeIdx]) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Copy BTC Address") }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (btcAddresses.size > 1) {
                             OutlinedButton(
@@ -709,6 +837,10 @@ private fun ColdPairAndKeysTab(
                     StaticQrImage(content = currentSol.address)
                     Text(currentSol.address, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
                     Text("Path: m/44'/501'/${currentSol.accountIndex}'/0' (SLIP-0010 Ed25519)", style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
+                    OutlinedButton(
+                        onClick = { copyColdAddress(ctx, "Cold ${currentSol.label}", currentSol.address) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Copy SOL Address") }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (solAccounts.size > 1) {
                             OutlinedButton(
@@ -754,6 +886,194 @@ private fun ColdPairAndKeysTab(
                             enabled = newSolPin.length >= 6,
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Derive Offline SOL Account") }
+                    }
+                }
+            }
+        }
+        "TOOLS" -> {
+            // 1. Offline Proof-of-Ownership Message Signer (for exchanges / on-ramps / audits)
+            var proofAsset by remember { mutableStateOf("BTC") }
+            var proofMessage by remember { mutableStateOf("") }
+            var proofPin by remember { mutableStateOf("") }
+
+            SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Offline Proof-of-Ownership Signer",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = AegisColors.TextPrimary
+                    )
+                    Text(
+                        text = "Prove ownership of your Cold BTC or SOL address to exchanges or on-ramp compliance checks without exposing your seed online.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AegisColors.TextSecondary
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ColdChipButton(
+                            label = "Bitcoin (secp256k1)",
+                            selected = proofAsset == "BTC",
+                            accent = AegisColors.BitcoinOrange,
+                            onClick = { proofAsset = "BTC" },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ColdChipButton(
+                            label = "Solana (Ed25519)",
+                            selected = proofAsset == "SOL",
+                            accent = AegisColors.SolanaMint,
+                            onClick = { proofAsset = "SOL" },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = proofMessage,
+                        onValueChange = { proofMessage = it },
+                        label = { Text("Challenge Message to Sign Offline") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = proofPin,
+                        onValueChange = { if (it.length <= 24) proofPin = it },
+                        label = { Text("Cold Vault PIN") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            onSignMessageProof(proofAsset, 0, proofMessage, proofPin)
+                            proofPin = ""
+                        },
+                        enabled = !state.isBusy && proofMessage.isNotBlank() && proofPin.length >= 6,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Sign Message Offline") }
+
+                    state.signedMessageProof?.let { proof ->
+                        HorizontalDivider(color = AegisColors.BorderSubtle)
+                        StatusPill("VERIFIED OFFLINE PROOF", AegisColors.SuccessGreen)
+                        KeyValueRow("Chain", proof.chainLabel)
+                        KeyValueRow("Address", Formatters.shortenAddress(proof.address, 10, 8), monospace = true)
+                        KeyValueRow("Signature", Formatters.shortenAddress(proof.signature, 12, 10), monospace = true)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { copyColdAddress(ctx, "Signed Ownership Proof", proof.copyBlock) },
+                                modifier = Modifier.weight(1.3f)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Copy Proof")
+                            }
+                            OutlinedButton(
+                                onClick = onClearMessageProof,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Clear") }
+                        }
+                    }
+                }
+            }
+
+            // 2. Offline Trusted Recipient Whitelist
+            var wlAsset by remember { mutableStateOf("BTC") }
+            var wlLabel by remember { mutableStateOf("") }
+            var wlAddress by remember { mutableStateOf("") }
+            var wlNote by remember { mutableStateOf("") }
+
+            SectionCard(borderColor = AegisColors.ColdCyan.copy(alpha = 0.6f)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Trusted Recipient Whitelist (${state.trustedAddresses.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = AegisColors.TextPrimary
+                    )
+                    Text(
+                        text = "Saved offline on this device. When signing any PSBT or Solana TX, Cold Vault automatically tags matching recipients as TRUSTED.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AegisColors.TextSecondary
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ColdChipButton(
+                            label = "Bitcoin (BTC)",
+                            selected = wlAsset == "BTC",
+                            accent = AegisColors.BitcoinOrange,
+                            onClick = { wlAsset = "BTC" },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ColdChipButton(
+                            label = "Solana (SOL)",
+                            selected = wlAsset == "SOL",
+                            accent = AegisColors.SolanaMint,
+                            onClick = { wlAsset = "SOL" },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = wlLabel,
+                        onValueChange = { wlLabel = it },
+                        label = { Text("Trusted Label (e.g. My Hot Wallet, Kraken)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = wlAddress,
+                        onValueChange = { wlAddress = it },
+                        label = { Text(if (wlAsset == "BTC") "Mainnet BTC Address (bc1/1/3)" else "Mainnet SOL Address") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = wlNote,
+                        onValueChange = { wlNote = it },
+                        label = { Text("Note (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            onAddTrustedAddress(wlLabel, wlAsset, wlAddress, wlNote)
+                            wlLabel = ""
+                            wlAddress = ""
+                            wlNote = ""
+                        },
+                        enabled = wlLabel.isNotBlank() && wlAddress.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Save to Cold Vault Whitelist") }
+
+                    if (state.trustedAddresses.isNotEmpty()) {
+                        HorizontalDivider(color = AegisColors.BorderSubtle)
+                        state.trustedAddresses.forEach { entry ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${entry.label} (${entry.asset})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (entry.asset == "BTC") AegisColors.BitcoinOrange else AegisColors.SolanaMint
+                                    )
+                                    Text(
+                                        text = Formatters.shortenAddress(entry.address, 10, 8),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = AegisColors.TextSecondary
+                                    )
+                                }
+                                Row {
+                                    IconButton(onClick = { copyColdAddress(ctx, entry.label, entry.address) }) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = AegisColors.TextSecondary)
+                                    }
+                                    IconButton(onClick = { onDeleteTrustedAddress(entry.id) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = AegisColors.DangerRed)
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = AegisColors.BorderSubtle.copy(alpha = 0.4f))
+                        }
                     }
                 }
             }
@@ -836,3 +1156,10 @@ private fun ColdSecurityTab(
         }
     }
 }
+
+private fun copyColdAddress(context: Context, label: String, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+}
+

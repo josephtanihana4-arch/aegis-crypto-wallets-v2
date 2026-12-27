@@ -163,6 +163,64 @@ object BitcoinSigner {
         return signer.verifySignature(sighash32, r, s)
     }
 
+    data class BitcoinMessageProof(
+        val address: String,
+        val derivationPath: String,
+        val publicKeyHex: String,
+        val signatureDerHex: String,
+        val messageHashHex: String
+    )
+
+    /**
+     * Standard Bitcoin Signed Message double-SHA256 digest ("\x18Bitcoin Signed Message:\n" + varint + msg).
+     */
+    fun bitcoinPersonalMessageHash(message: String): ByteArray {
+        val prefix = "Bitcoin Signed Message:\n".toByteArray(Charsets.UTF_8)
+        val msgBytes = message.toByteArray(Charsets.UTF_8)
+        val out = ByteArrayOutputStream()
+        HashUtils.writeCompactSize(out, prefix.size.toLong())
+        out.write(prefix)
+        HashUtils.writeCompactSize(out, msgBytes.size.toLong())
+        out.write(msgBytes)
+        return HashUtils.doubleSha256(out.toByteArray())
+    }
+
+    /**
+     * Offline cryptographic Proof-of-Ownership signature for any derived BIP-84 Bitcoin address.
+     */
+    fun signPersonalMessage(message: String, seed: ByteArray, receiveIndex: Int = 0): BitcoinMessageProof {
+        require(message.isNotEmpty()) { "Message to sign cannot be empty" }
+        val key = deriveBip84Key(seed, 0, receiveIndex)
+        return try {
+            val pubKey = key.publicKeyCompressed.copyOf()
+            val address = BitcoinAddress.p2wpkhFromCompressedPubKey(pubKey)
+            val digest = bitcoinPersonalMessageHash(message)
+            val sigWithType = signEcdsaDerWithSighash(digest, key.privateKey, SIGHASH_ALL)
+            val derOnly = sigWithType.copyOfRange(0, sigWithType.size - 1)
+            require(verifyPersonalMessage(message, derOnly.toHex(), pubKey.toHex())) {
+                "Self-verification of Bitcoin personal message signature failed"
+            }
+            BitcoinMessageProof(
+                address = address,
+                derivationPath = "m/84'/0'/0'/0/$receiveIndex",
+                publicKeyHex = pubKey.toHex(),
+                signatureDerHex = derOnly.toHex(),
+                messageHashHex = digest.toHex()
+            )
+        } finally {
+            key.wipe()
+        }
+    }
+
+    fun verifyPersonalMessage(message: String, derSignatureHex: String, compressedPubKeyHex: String): Boolean {
+        return runCatching {
+            val digest = bitcoinPersonalMessageHash(message)
+            val der = derSignatureHex.trim().hexToBytes()
+            val pubKey = compressedPubKeyHex.trim().hexToBytes()
+            verifyEcdsaDerWithSighash(digest, der + byteArrayOf(SIGHASH_ALL.toByte()), pubKey)
+        }.getOrDefault(false)
+    }
+
     /**
      * Signs all P2WPKH inputs of a transaction directly using the master BIP-39 seed (Hot Wallet direct sign).
      */

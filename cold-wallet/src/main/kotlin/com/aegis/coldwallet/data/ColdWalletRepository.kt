@@ -3,17 +3,30 @@ package com.aegis.coldwallet.data
 import android.content.Context
 import com.aegis.wallet.core.airgap.AirGapProtocol
 import com.aegis.wallet.core.bitcoin.BitcoinAccountIdentity
+import com.aegis.wallet.core.bitcoin.BitcoinAddress
 import com.aegis.wallet.core.bitcoin.BitcoinSigner
 import com.aegis.wallet.core.crypto.Bip39
 import com.aegis.wallet.core.crypto.HashUtils
 import com.aegis.wallet.core.solana.SolanaKeypair
 import com.aegis.wallet.ui.security.AndroidVaultStore
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.UUID
+
+@Serializable
+data class TrustedColdAddress(
+    val id: String = UUID.randomUUID().toString(),
+    val label: String,
+    val asset: String, // "BTC" or "SOL"
+    val address: String,
+    val note: String = ""
+)
 
 /**
  * Strictly offline Cold Vault repository. Never touches any network API.
- * Supports multi-address BIP-84 Bitcoin and multi-account SLIP-0010 Solana derivation offline.
+ * Supports multi-address BIP-84 Bitcoin, multi-account SLIP-0010 Solana,
+ * and offline Trusted Recipient Whitelist verification.
  */
 class ColdWalletRepository(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -29,6 +42,40 @@ class ColdWalletRepository(context: Context) {
     fun getPublicPairing(): AirGapProtocol.WatchOnlyPairingPayload? {
         val raw = prefs.getString(KEY_PUBLIC_PAIRING, null) ?: return null
         return runCatching { json.decodeFromString<AirGapProtocol.WatchOnlyPairingPayload>(raw) }.getOrNull()
+    }
+
+    fun getTrustedAddresses(): List<TrustedColdAddress> {
+        val raw = prefs.getString(KEY_TRUSTED_ADDRESSES, null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<TrustedColdAddress>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun addTrustedAddress(label: String, asset: String, rawAddress: String, note: String = ""): List<TrustedColdAddress> {
+        val cleanLabel = label.trim()
+        val cleanAddr = rawAddress.trim()
+        val cleanAsset = asset.uppercase()
+        require(cleanLabel.isNotEmpty()) { "Enter a label for this trusted address" }
+        when (cleanAsset) {
+            "BTC" -> require(BitcoinAddress.isValidMainnetAddress(cleanAddr)) {
+                "Invalid Bitcoin Mainnet address (expected bc1q..., bc1p..., 1..., or 3...)"
+            }
+            "SOL" -> require(SolanaKeypair.isValidSolanaAddress(cleanAddr)) {
+                "Invalid Solana Mainnet-Beta Base58 address"
+            }
+            else -> throw IllegalArgumentException("Unsupported asset: $asset")
+        }
+        val current = getTrustedAddresses().toMutableList()
+        require(current.none { it.asset == cleanAsset && it.address.equals(cleanAddr, ignoreCase = cleanAsset == "BTC") }) {
+            "This $cleanAsset address is already in your Trusted Whitelist"
+        }
+        current.add(0, TrustedColdAddress(label = cleanLabel, asset = cleanAsset, address = cleanAddr, note = note.trim()))
+        prefs.edit().putString(KEY_TRUSTED_ADDRESSES, json.encodeToString(current)).apply()
+        return current
+    }
+
+    fun deleteTrustedAddress(id: String): List<TrustedColdAddress> {
+        val updated = getTrustedAddresses().filterNot { it.id == id }
+        prefs.edit().putString(KEY_TRUSTED_ADDRESSES, json.encodeToString(updated)).apply()
+        return updated
     }
 
     fun initializeVault(mnemonic: String, pin: String, label: String): AirGapProtocol.WatchOnlyPairingPayload {
@@ -111,10 +158,14 @@ class ColdWalletRepository(context: Context) {
 
     fun wipeVault() {
         vaultStore.deleteVault()
-        prefs.edit().remove(KEY_PUBLIC_PAIRING).apply()
+        prefs.edit()
+            .remove(KEY_PUBLIC_PAIRING)
+            .remove(KEY_TRUSTED_ADDRESSES)
+            .apply()
     }
 
     companion object {
         private const val KEY_PUBLIC_PAIRING = "cold_public_pairing_v1"
+        private const val KEY_TRUSTED_ADDRESSES = "cold_trusted_addresses_v1"
     }
 }
