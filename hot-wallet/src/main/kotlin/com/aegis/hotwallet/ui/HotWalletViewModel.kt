@@ -1,0 +1,651 @@
+package com.aegis.hotwallet.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.aegis.hotwallet.data.ActiveWalletMode
+import com.aegis.hotwallet.data.HotWalletRepository
+import com.aegis.hotwallet.data.HotWalletSettings
+import com.aegis.hotwallet.data.PublicAccountCache
+import com.aegis.hotwallet.network.BitcoinMainnetApi
+import com.aegis.hotwallet.network.BitcoinTxRecord
+import com.aegis.hotwallet.network.LiveSpotPrices
+import com.aegis.hotwallet.network.PriceOracleApi
+import com.aegis.hotwallet.network.SolanaMainnetRpc
+import com.aegis.hotwallet.network.SolanaSignatureRecord
+import com.aegis.wallet.core.airgap.AirGapProtocol
+import com.aegis.wallet.core.bitcoin.BitcoinAccountIdentity
+import com.aegis.wallet.core.bitcoin.BitcoinAddress
+import com.aegis.wallet.core.bitcoin.BitcoinRecommendedFees
+import com.aegis.wallet.core.bitcoin.BitcoinSigner
+import com.aegis.wallet.core.bitcoin.BitcoinTxBuilder
+import com.aegis.wallet.core.bitcoin.BitcoinUtxo
+import com.aegis.wallet.core.bitcoin.Psbt
+import com.aegis.wallet.core.crypto.Bip39
+import com.aegis.wallet.core.fee.FeePolicy
+import com.aegis.wallet.core.solana.SolanaKeypair
+import com.aegis.wallet.core.solana.SolanaTransaction
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.Base64
+import kotlin.math.roundToLong
+
+enum class CryptoAsset { BTC, SOL }
+
+data class PendingColdTransfer(
+    val asset: CryptoAsset,
+    val unsignedQrPayload: String,
+    val fileSuggestedName: String,
+    val fileContentBytes: ByteArray,
+    val summaryLines: List<Pair<String, String>>,
+    val signedReadyTxId: String? = null,
+    val signedRawBroadcastPayload: String? = null // BTC rawHex or SOL wireBase64
+)
+
+data class HotWalletUiState(
+    val hasHotWallet: Boolean = false,
+    val hotAccount: PublicAccountCache? = null,
+    val pairedColdVault: AirGapProtocol.WatchOnlyPairingPayload? = null,
+    val activeMode: ActiveWalletMode = ActiveWalletMode.HOT_SIGNER,
+    val settings: HotWalletSettings = HotWalletSettings(),
+
+    // Live Mainnet market & chain state
+    val isRefreshing: Boolean = false,
+    val prices: LiveSpotPrices? = null,
+    val btcConfirmedSats: Long = 0L,
+    val btcUnconfirmedSats: Long = 0L,
+    val btcUtxos: List<BitcoinUtxo> = emptyList(),
+    val btcRecentTxs: List<BitcoinTxRecord> = emptyList(),
+    val btcRecommendedFees: BitcoinRecommendedFees = BitcoinRecommendedFees(15, 10, 6, 3, 1),
+    val solLamports: Long = 0L,
+    val solRecentSigs: List<SolanaSignatureRecord> = emptyList(),
+    val solRpcUsed: String = "https://api.mainnet-beta.solana.com",
+
+    // Send & broadcast status
+    val isSending: Boolean = false,
+    val pendingColdTransfer: PendingColdTransfer? = null,
+    val lastBroadcastAsset: CryptoAsset? = null,
+    val lastBroadcastTxId: String? = null,
+    val statusBanner: String? = null,
+    val errorMessage: String? = null,
+
+    // Revealed mnemonic (ephemeral, cleared immediately on close)
+    val revealedMnemonic: List<String>? = null
+) {
+    val hasAnyWallet: Boolean get() = hotAccount != null || pairedColdVault != null
+
+    val activeBtcIdentity: BitcoinAccountIdentity?
+        get() = when (activeMode) {
+            ActiveWalletMode.HOT_SIGNER -> hotAccount?.toBitcoinIdentity()
+            ActiveWalletMode.COLD_WATCH_ONLY -> pairedColdVault?.let {
+                BitcoinAccountIdentity(
+                    masterFingerprintHex = it.btcMasterFingerprint,
+                    accountZpub = it.btcAccountZpub,
+                    receiveAddress0 = it.btcReceiveAddress0,
+                    receivePubKeyHex0 = it.btcReceivePubKeyHex0,
+                    changeAddress0 = it.btcChangeAddress0,
+                    changePubKeyHex0 = it.btcChangePubKeyHex0
+                )
+            }
+        }
+
+    val activeSolAddress: String?
+        get() = when (activeMode) {
+            ActiveWalletMode.HOT_SIGNER -> hotAccount?.solanaAddress
+            ActiveWalletMode.COLD_WATCH_ONLY -> pairedColdVault?.solanaAddress
+        }
+
+    val btcTotalSats: Long get() = btcConfirmedSats + btcUnconfirmedSats
+
+    val btcUsdValue: Double get() = (btcTotalSats / 100_000_000.0) * (prices?.btcUsd ?: 0.0)
+    val solUsdValue: Double get() = (solLamports / 1_000_000_000.0) * (prices?.solUsd ?: 0.0)
+    val totalUsdValue: Double get() = btcUsdValue + solUsdValue
+}
+
+class HotWalletViewModel(application: Application) : AndroidViewModel(application) {
+    private val repo = HotWalletRepository(application.applicationContext)
+    private val btcApi = BitcoinMainnetApi()
+    private val solRpc = SolanaMainnetRpc()
+    private val priceApi = PriceOracleApi()
+
+    private val _state = MutableStateFlow(HotWalletUiState())
+    val state: StateFlow<HotWalletUiState> = _state.asStateFlow()
+
+    init {
+        loadLocalState()
+    }
+
+    private fun loadLocalState() {
+        val hotPub = repo.getHotPublicAccount()
+        val cold = repo.getPairedColdVault()
+        val settings = repo.getSettings()
+        val mode = when {
+            hotPub != null -> ActiveWalletMode.HOT_SIGNER
+            cold != null -> ActiveWalletMode.COLD_WATCH_ONLY
+            else -> ActiveWalletMode.HOT_SIGNER
+        }
+        _state.update {
+            it.copy(
+                hasHotWallet = repo.hasHotVault(),
+                hotAccount = hotPub,
+                pairedColdVault = cold,
+                activeMode = mode,
+                settings = settings
+            )
+        }
+        if (hotPub != null || cold != null) {
+            refreshPortfolio()
+        }
+    }
+
+    fun generateFreshMnemonic(wordCount: Int = 12): List<String> = Bip39.generateMnemonic(wordCount)
+
+    fun setupHotWallet(mnemonic: String, pin: String, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            runCatching {
+                repo.createOrImportHotWallet(mnemonic, pin)
+            }.onSuccess { pub ->
+                _state.update {
+                    it.copy(
+                        hasHotWallet = true,
+                        hotAccount = pub,
+                        activeMode = ActiveWalletMode.HOT_SIGNER,
+                        errorMessage = null,
+                        statusBanner = "Hot Wallet initialized on Bitcoin & Solana Mainnet"
+                    )
+                }
+                refreshPortfolio()
+                onSuccess()
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.message ?: "Failed to initialize Hot Wallet") }
+            }
+        }
+    }
+
+    fun importColdPairing(rawText: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching {
+                val decoded = AirGapProtocol.decodeText(rawText)
+                val pairing = (decoded as? AirGapProtocol.DecodedPayload.WatchPairing)?.data
+                    ?: throw IllegalArgumentException("Expected a Cold Vault Watch-Only Pairing QR or JSON file")
+                repo.savePairedColdVault(pairing)
+                pairing
+            }.onSuccess { pairing ->
+                _state.update {
+                    it.copy(
+                        pairedColdVault = pairing,
+                        activeMode = ActiveWalletMode.COLD_WATCH_ONLY,
+                        errorMessage = null,
+                        statusBanner = "Paired Cold Vault '${pairing.label}' (Watch-Only — zero private keys on Hot device)"
+                    )
+                }
+                refreshPortfolio()
+                onSuccess()
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.message ?: "Invalid Cold Vault pairing data") }
+            }
+        }
+    }
+
+    fun switchMode(mode: ActiveWalletMode) {
+        val current = _state.value
+        if (mode == ActiveWalletMode.HOT_SIGNER && current.hotAccount == null) return
+        if (mode == ActiveWalletMode.COLD_WATCH_ONLY && current.pairedColdVault == null) return
+        _state.update {
+            it.copy(
+                activeMode = mode,
+                pendingColdTransfer = null,
+                btcConfirmedSats = 0L,
+                btcUnconfirmedSats = 0L,
+                btcUtxos = emptyList(),
+                btcRecentTxs = emptyList(),
+                solLamports = 0L,
+                solRecentSigs = emptyList()
+            )
+        }
+        refreshPortfolio()
+    }
+
+    fun refreshPortfolio() {
+        val snapshot = _state.value
+        val btcId = snapshot.activeBtcIdentity
+        val solAddr = snapshot.activeSolAddress
+        if (btcId == null && solAddr == null) return
+
+        viewModelScope.launch {
+            _state.update { it.copy(isRefreshing = true, errorMessage = null) }
+            val errors = mutableListOf<String>()
+
+            val priceJob = async { runCatching { priceApi.fetchSpotPrices() } }
+            val btcJob = async {
+                btcId?.let { id ->
+                    runCatching { btcApi.fetchPortfolio(id, snapshot.settings.customBtcApiUrl) }
+                }
+            }
+            val solJob = async {
+                solAddr?.let { addr ->
+                    runCatching { solRpc.fetchPortfolio(addr, snapshot.settings.customSolRpcUrl) }
+                }
+            }
+
+            val priceRes = priceJob.await()
+            val btcRes = btcJob.await()
+            val solRes = solJob.await()
+
+            priceRes.onFailure { errors.add("Prices: ${it.message}") }
+            btcRes?.onFailure { errors.add("Bitcoin API: ${it.message}") }
+            solRes?.onFailure { errors.add("Solana RPC: ${it.message}") }
+
+            _state.update { s ->
+                val btcData = btcRes?.getOrNull()
+                val solData = solRes?.getOrNull()
+                s.copy(
+                    isRefreshing = false,
+                    prices = priceRes.getOrNull() ?: s.prices,
+                    btcConfirmedSats = btcData?.confirmedSats ?: s.btcConfirmedSats,
+                    btcUnconfirmedSats = btcData?.unconfirmedSats ?: s.btcUnconfirmedSats,
+                    btcUtxos = btcData?.utxos ?: s.btcUtxos,
+                    btcRecentTxs = btcData?.recentTxs ?: s.btcRecentTxs,
+                    btcRecommendedFees = btcData?.recommendedFees ?: s.btcRecommendedFees,
+                    solLamports = solData?.lamports ?: s.solLamports,
+                    solRecentSigs = solData?.recentSignatures ?: s.solRecentSigs,
+                    solRpcUsed = solData?.rpcEndpointUsed ?: s.solRpcUsed,
+                    errorMessage = errors.takeIf { it.isNotEmpty() }?.joinToString(" | ")
+                )
+            }
+        }
+    }
+
+    fun sendBitcoin(
+        recipientAddress: String,
+        amountBtcText: String,
+        feeRateSatPerVByte: Long,
+        pinForHotSign: String?
+    ) {
+        val current = _state.value
+        val btcId = current.activeBtcIdentity ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isSending = true, errorMessage = null, statusBanner = null) }
+            runCatching {
+                val amountBtc = amountBtcText.trim().toDoubleOrNull()
+                    ?: throw IllegalArgumentException("Enter a valid BTC amount")
+                val amountSats = (amountBtc * 100_000_000.0).roundToLong()
+                require(amountSats > 0L) { "Amount must be greater than 0" }
+
+                val btcPrice = current.prices?.btcUsd
+                    ?: runCatching { priceApi.fetchSpotPrices().btcUsd }.getOrDefault(90_000.0)
+
+                // Always pull fresh UTXOs right before building a Mainnet transaction
+                val freshBtc = btcApi.fetchPortfolio(btcId, current.settings.customBtcApiUrl)
+                val plan = BitcoinTxBuilder.buildTransaction(
+                    utxos = freshBtc.utxos,
+                    accountIdentity = btcId,
+                    recipientAddress = recipientAddress.trim(),
+                    amountSats = amountSats,
+                    feeRateSatPerVByte = feeRateSatPerVByte,
+                    btcUsdPrice = btcPrice,
+                    treasuryAddress = current.settings.btcTreasuryAddress.takeIf { it.isNotBlank() }
+                )
+
+                if (current.activeMode == ActiveWalletMode.HOT_SIGNER) {
+                    val pin = pinForHotSign?.takeIf { it.length >= 6 }
+                        ?: throw IllegalArgumentException("Enter your Hot Wallet PIN to sign")
+                    val signed = repo.withUnlockedHotSeed(pin) { seed ->
+                        BitcoinSigner.signTransactionDirect(plan.unsignedTx, seed)
+                    }
+                    val broadcastTxId = btcApi.broadcastTransaction(signed.rawHex, current.settings.customBtcApiUrl)
+                    _state.update {
+                        it.copy(
+                            isSending = false,
+                            lastBroadcastAsset = CryptoAsset.BTC,
+                            lastBroadcastTxId = broadcastTxId,
+                            statusBanner = "Broadcasted Bitcoin Mainnet TX: $broadcastTxId"
+                        )
+                    }
+                    refreshPortfolio()
+                } else {
+                    // Cold Watch-Only: construct BIP-174 binary PSBT for offline Cold Vault signing!
+                    val psbtBytes = Psbt.createUnsignedPsbt(plan.unsignedTx)
+                    val qrPayload = AirGapProtocol.encodeUnsignedPsbt(psbtBytes)
+                    val summary = listOf(
+                        "Network" to "Bitcoin Mainnet (BIP-84 SegWit)",
+                        "Recipient" to recipientAddress.trim(),
+                        "Send Amount" to "${plan.recipientAmountSats} sats (${"%.8f".format(plan.recipientAmountSats / 1e8)} BTC)",
+                        "Miner Fee" to "${plan.minerFeeSats} sats (${plan.feeRateSatPerVByte} sat/vB, ~${plan.estimatedVBytes} vB)",
+                        "App Service Fee" to plan.serviceFeeQuote.explanation,
+                        "Change Returning" to "${plan.changeAmountSats} sats"
+                    )
+                    _state.update {
+                        it.copy(
+                            isSending = false,
+                            pendingColdTransfer = PendingColdTransfer(
+                                asset = CryptoAsset.BTC,
+                                unsignedQrPayload = qrPayload,
+                                fileSuggestedName = "aegis_btc_unsigned_${System.currentTimeMillis() / 1000}.psbt",
+                                fileContentBytes = psbtBytes,
+                                summaryLines = summary
+                            )
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(isSending = false, errorMessage = err.message ?: "Bitcoin send failed") }
+            }
+        }
+    }
+
+    fun sendSolana(
+        recipientAddress: String,
+        amountSolText: String,
+        pinForHotSign: String?
+    ) {
+        val current = _state.value
+        val senderAddr = current.activeSolAddress ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(isSending = true, errorMessage = null, statusBanner = null) }
+            runCatching {
+                val cleanRecipient = recipientAddress.trim()
+                require(SolanaKeypair.isValidSolanaAddress(cleanRecipient)) {
+                    "Invalid Solana Mainnet recipient address"
+                }
+                val amountSol = amountSolText.trim().toDoubleOrNull()
+                    ?: throw IllegalArgumentException("Enter a valid SOL amount")
+                val amountLamports = (amountSol * SolanaKeypair.LAMPORTS_PER_SOL.toDouble()).roundToLong()
+                require(amountLamports > 0L) { "SOL amount must be greater than 0" }
+
+                val solPrice = current.prices?.solUsd
+                    ?: runCatching { priceApi.fetchSpotPrices().solUsd }.getOrDefault(180.0)
+                val customRpc = current.settings.customSolRpcUrl
+                val treasuryAddr = current.settings.solTreasuryAddress.trim().takeIf { it.isNotEmpty() }
+
+                // Check treasury on-chain balance to protect against InsufficientFundsForRent on new 0-SOL treasury accounts
+                val treasuryLamports = if (treasuryAddr != null && SolanaKeypair.isValidSolanaAddress(treasuryAddr)) {
+                    runCatching { solRpc.getBalance(treasuryAddr, customRpc) }.getOrNull()
+                } else null
+
+                val serviceFeeQuote = FeePolicy.calculateSolanaServiceFee(
+                    solUsdPrice = solPrice,
+                    treasuryAddress = treasuryAddr,
+                    treasuryCurrentLamports = treasuryLamports
+                )
+
+                val transfers = mutableListOf(
+                    SolanaTransaction.TransferSpec(senderAddr, cleanRecipient, amountLamports, "Recipient")
+                )
+                val feeTreasury = serviceFeeQuote.treasuryAddress
+                if (serviceFeeQuote.appliedOnChain && feeTreasury != null) {
+                    transfers.add(
+                        SolanaTransaction.TransferSpec(
+                            senderAddr,
+                            feeTreasury,
+                            serviceFeeQuote.onChainLamports,
+                            "App Service Fee (\$0.0001 USD)"
+                        )
+                    )
+                }
+
+                // Fetch live Mainnet-Beta finalized blockhash and verify sender balance
+                val liveBalance = solRpc.getBalance(senderAddr, customRpc)
+                val blockhashRes = solRpc.getLatestBlockhash(customRpc)
+                val messageBytes = SolanaTransaction.buildTransferMessage(
+                    feePayerAddress = senderAddr,
+                    recentBlockhashBase58 = blockhashRes.blockhash,
+                    transfers = transfers
+                )
+                val liveNetworkFee = solRpc.getFeeForMessage(
+                    Base64.getEncoder().encodeToString(messageBytes),
+                    customRpc
+                )
+                val totalNeeded = amountLamports + serviceFeeQuote.onChainLamports + liveNetworkFee
+                require(liveBalance >= totalNeeded) {
+                    "Insufficient SOL balance: available ${"%.6f".format(liveBalance / 1e9)} SOL, need ${"%.6f".format(totalNeeded / 1e9)} SOL (including $liveNetworkFee lamports network fee)"
+                }
+
+                if (current.activeMode == ActiveWalletMode.HOT_SIGNER) {
+                    val pin = pinForHotSign?.takeIf { it.length >= 6 }
+                        ?: throw IllegalArgumentException("Enter your Hot Wallet PIN to sign")
+                    val signed = repo.withUnlockedHotSeed(pin) { seed ->
+                        SolanaTransaction.signMessageToWireTx(messageBytes, seed, 0)
+                    }
+                    val sig = solRpc.sendTransaction(signed.wireBase64, customRpc)
+                    _state.update {
+                        it.copy(
+                            isSending = false,
+                            lastBroadcastAsset = CryptoAsset.SOL,
+                            lastBroadcastTxId = sig,
+                            statusBanner = "Broadcasted Solana Mainnet-Beta TX: $sig"
+                        )
+                    }
+                    refreshPortfolio()
+                } else {
+                    // Cold Watch-Only: export unsigned Solana Message via QR & .soltx.json file
+                    val qrPayload = AirGapProtocol.encodeUnsignedSolana(
+                        messageBytes = messageBytes,
+                        feePayerAddress = senderAddr,
+                        serviceFeeNote = serviceFeeQuote.explanation
+                    )
+                    val fileJson = AirGapProtocol.json.encodeToString(
+                        AirGapProtocol.SolanaAirGapPayload.serializer(),
+                        AirGapProtocol.SolanaAirGapPayload(
+                            signed = false,
+                            payloadBase64 = Base64.getEncoder().encodeToString(messageBytes),
+                            feePayerAddress = senderAddr,
+                            serviceFeeNote = serviceFeeQuote.explanation
+                        )
+                    ).toByteArray(Charsets.UTF_8)
+
+                    val summary = listOf(
+                        "Network" to "Solana Mainnet-Beta (Ed25519)",
+                        "Recipient" to cleanRecipient,
+                        "Send Amount" to "${"%.6f".format(amountLamports / 1e9)} SOL ($amountLamports lamports)",
+                        "Validator Network Fee" to "$liveNetworkFee lamports (${"%.6f".format(liveNetworkFee / 1e9)} SOL)",
+                        "App Service Fee" to serviceFeeQuote.explanation,
+                        "Recent Blockhash" to "${blockhashRes.blockhash.take(12)}… (sign within ~60 sec)"
+                    )
+                    _state.update {
+                        it.copy(
+                            isSending = false,
+                            pendingColdTransfer = PendingColdTransfer(
+                                asset = CryptoAsset.SOL,
+                                unsignedQrPayload = qrPayload,
+                                fileSuggestedName = "aegis_sol_unsigned_${System.currentTimeMillis() / 1000}.soltx.json",
+                                fileContentBytes = fileJson,
+                                summaryLines = summary
+                            )
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(isSending = false, errorMessage = err.message ?: "Solana send failed") }
+            }
+        }
+    }
+
+    /**
+     * Imports a signed PSBT (binary or QR text) or signed Solana wire tx from the Cold Vault,
+     * cryptographically verifies all signatures, and readies it for live Mainnet broadcast.
+     */
+    fun processSignedFromColdVault(rawTextOrNull: String?, rawBytesOrNull: ByteArray?) {
+        viewModelScope.launch {
+            runCatching {
+                val decoded = when {
+                    rawBytesOrNull != null && rawBytesOrNull.size > 5 &&
+                        rawBytesOrNull.copyOfRange(0, 5).contentEquals(byteArrayOf(0x70, 0x73, 0x62, 0x74, 0xff.toByte())) -> {
+                        AirGapProtocol.DecodedPayload.SignedBitcoinPsbt(rawBytesOrNull)
+                    }
+                    rawTextOrNull != null -> AirGapProtocol.decodeText(rawTextOrNull)
+                    rawBytesOrNull != null -> AirGapProtocol.decodeText(String(rawBytesOrNull, Charsets.UTF_8))
+                    else -> throw IllegalArgumentException("Empty signed payload")
+                }
+
+                when (decoded) {
+                    is AirGapProtocol.DecodedPayload.SignedBitcoinPsbt,
+                    is AirGapProtocol.DecodedPayload.UnsignedBitcoinPsbt -> {
+                        val psbtBytes = when (decoded) {
+                            is AirGapProtocol.DecodedPayload.SignedBitcoinPsbt -> decoded.psbtBytes
+                            is AirGapProtocol.DecodedPayload.UnsignedBitcoinPsbt -> decoded.psbtBytes
+                            else -> error("unreachable")
+                        }
+                        val finalized = Psbt.finalizeToRawTx(psbtBytes)
+                        val existing = _state.value.pendingColdTransfer ?: PendingColdTransfer(
+                            asset = CryptoAsset.BTC,
+                            unsignedQrPayload = "",
+                            fileSuggestedName = "",
+                            fileContentBytes = ByteArray(0),
+                            summaryLines = listOf(
+                                "Verified Signed Bitcoin TXID" to finalized.txid,
+                                "Virtual Size" to "${finalized.vsize} vB",
+                                "Miner Fee" to "${finalized.feeSats} sats"
+                            )
+                        )
+                        _state.update {
+                            it.copy(
+                                pendingColdTransfer = existing.copy(
+                                    asset = CryptoAsset.BTC,
+                                    signedReadyTxId = finalized.txid,
+                                    signedRawBroadcastPayload = finalized.rawHex
+                                ),
+                                errorMessage = null,
+                                statusBanner = "Verified Cold Vault ECDSA signature! Ready to broadcast Bitcoin TX."
+                            )
+                        }
+                    }
+                    is AirGapProtocol.DecodedPayload.SignedSolanaTx -> {
+                        val (sigBase58, _) = SolanaTransaction.verifySignedWireTx(decoded.wireBytes)
+                        val wireB64 = Base64.getEncoder().encodeToString(decoded.wireBytes)
+                        val existing = _state.value.pendingColdTransfer ?: PendingColdTransfer(
+                            asset = CryptoAsset.SOL,
+                            unsignedQrPayload = "",
+                            fileSuggestedName = "",
+                            fileContentBytes = ByteArray(0),
+                            summaryLines = listOf("Verified Solana Signature" to sigBase58)
+                        )
+                        _state.update {
+                            it.copy(
+                                pendingColdTransfer = existing.copy(
+                                    asset = CryptoAsset.SOL,
+                                    signedReadyTxId = sigBase58,
+                                    signedRawBroadcastPayload = wireB64
+                                ),
+                                errorMessage = null,
+                                statusBanner = "Verified Cold Vault Ed25519 signature! Ready to broadcast Solana TX."
+                            )
+                        }
+                    }
+                    else -> throw IllegalArgumentException("Expected a signed BTC PSBT or signed Solana transaction from Cold Vault")
+                }
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.message ?: "Failed to verify Cold Vault signed transaction") }
+            }
+        }
+    }
+
+    fun broadcastVerifiedColdTx() {
+        val pending = _state.value.pendingColdTransfer ?: return
+        val rawPayload = pending.signedRawBroadcastPayload ?: return
+        val settings = _state.value.settings
+        viewModelScope.launch {
+            _state.update { it.copy(isSending = true, errorMessage = null) }
+            runCatching {
+                when (pending.asset) {
+                    CryptoAsset.BTC -> btcApi.broadcastTransaction(rawPayload, settings.customBtcApiUrl)
+                    CryptoAsset.SOL -> solRpc.sendTransaction(rawPayload, settings.customSolRpcUrl)
+                }
+            }.onSuccess { txId ->
+                _state.update {
+                    it.copy(
+                        isSending = false,
+                        pendingColdTransfer = null,
+                        lastBroadcastAsset = pending.asset,
+                        lastBroadcastTxId = txId,
+                        statusBanner = "Broadcasted ${pending.asset.name} Mainnet TX: $txId"
+                    )
+                }
+                refreshPortfolio()
+            }.onFailure { err ->
+                _state.update { it.copy(isSending = false, errorMessage = err.message ?: "Mainnet broadcast failed") }
+            }
+        }
+    }
+
+    fun clearPendingColdTransfer() {
+        _state.update { it.copy(pendingColdTransfer = null) }
+    }
+
+    fun saveSettings(newSettings: HotWalletSettings) {
+        val btcTreasury = newSettings.btcTreasuryAddress.trim()
+        val solTreasury = newSettings.solTreasuryAddress.trim()
+        if (btcTreasury.isNotEmpty() && !BitcoinAddress.isValidMainnetAddress(btcTreasury)) {
+            _state.update { it.copy(errorMessage = "Invalid Bitcoin Mainnet treasury address") }
+            return
+        }
+        if (solTreasury.isNotEmpty() && !SolanaKeypair.isValidSolanaAddress(solTreasury)) {
+            _state.update { it.copy(errorMessage = "Invalid Solana Mainnet treasury address") }
+            return
+        }
+        val cleaned = newSettings.copy(
+            btcTreasuryAddress = btcTreasury,
+            solTreasuryAddress = solTreasury,
+            customBtcApiUrl = newSettings.customBtcApiUrl.trim(),
+            customSolRpcUrl = newSettings.customSolRpcUrl.trim()
+        )
+        repo.saveSettings(cleaned)
+        _state.update {
+            it.copy(
+                settings = cleaned,
+                errorMessage = null,
+                statusBanner = "Settings saved"
+            )
+        }
+        refreshPortfolio()
+    }
+
+    fun revealHotMnemonic(pin: String) {
+        runCatching {
+            val phrase = repo.unlockHotMnemonic(pin)
+            Bip39.normalizeWords(phrase)
+        }.onSuccess { words ->
+            _state.update { it.copy(revealedMnemonic = words, errorMessage = null) }
+        }.onFailure { err ->
+            _state.update { it.copy(errorMessage = err.message ?: "Incorrect PIN") }
+        }
+    }
+
+    fun hideHotMnemonic() {
+        _state.update { it.copy(revealedMnemonic = null) }
+    }
+
+    fun unpairColdVault() {
+        repo.unpairColdVault()
+        _state.update { s ->
+            s.copy(
+                pairedColdVault = null,
+                activeMode = ActiveWalletMode.HOT_SIGNER,
+                pendingColdTransfer = null,
+                statusBanner = "Cold Vault unpaired"
+            )
+        }
+        if (_state.value.hotAccount != null) refreshPortfolio()
+    }
+
+    fun wipeHotWallet() {
+        repo.wipeHotWallet()
+        _state.update { s ->
+            s.copy(
+                hasHotWallet = false,
+                hotAccount = null,
+                revealedMnemonic = null,
+                activeMode = if (s.pairedColdVault != null) ActiveWalletMode.COLD_WATCH_ONLY else ActiveWalletMode.HOT_SIGNER,
+                statusBanner = "Local Hot Wallet securely wiped"
+            )
+        }
+    }
+
+    fun dismissMessages() {
+        _state.update { it.copy(errorMessage = null, statusBanner = null) }
+    }
+}

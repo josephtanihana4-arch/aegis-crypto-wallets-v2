@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Shield outline in Bitcoin Amber -->
+    <path
+        android:fillColor="#F7931A"
+        android:pathData="M54,22 L78,32 V54 C78,70 67,82 54,87 C41,82 30,70 30,54 V32 Z" />
+    <path
+        android:fillColor="#121826"
+        android:pathData="M54,28 L72,35.5 V53.5 C72,66 63.5,76 54,80.5 C44.5,76 36,66 36,53.5 V35.5 Z" />
+    <!-- Hot lightning bolt in Solana Mint + Gold -->
+    <path
+        android:fillColor="#14F195"
+        android:pathData="M57,36 L44,56 H53 L50,72 L64,51 H55 Z" />
+</vector>
