@@ -49,7 +49,8 @@ object SolanaTransaction {
         val hasUnknownProgramInstructions: Boolean,
         val totalOutflowLamports: Long,
         val estimatedNetworkFeeLamports: Long,
-        val feePayerMatchesVault: Boolean
+        val feePayerMatchesVault: Boolean,
+        val matchedAccountIndex: Int? = null
     )
 
     data class SignedSolanaTx(
@@ -211,6 +212,16 @@ object SolanaTransaction {
      * without trusting external labels.
      */
     fun inspectMessageForColdVault(messageBytes: ByteArray, vaultSolanaAddress: String): SolanaInspection {
+        return inspectMessageForColdVault(messageBytes, mapOf(0 to vaultSolanaAddress))
+    }
+
+    /**
+     * Cold Wallet offline binary Solana transaction inspector supporting multiple derived SLIP-0010 accounts.
+     */
+    fun inspectMessageForColdVault(
+        messageBytes: ByteArray,
+        vaultAccountsByIndex: Map<Int, String>
+    ): SolanaInspection {
         val msg = parseMessage(messageBytes)
         require(msg.accountKeys.isNotEmpty()) { "Solana message has no account keys" }
         val feePayer = Base58.encode(msg.accountKeys[0])
@@ -238,6 +249,7 @@ object SolanaTransaction {
 
         val totalOut = transfers.filter { it.fromAddress == feePayer }.sumOf { it.lamports }
         val netFee = msg.numRequiredSignatures.toLong() * SolanaKeypair.BASE_NETWORK_FEE_LAMPORTS
+        val matchedIndex = vaultAccountsByIndex.entries.firstOrNull { it.value == feePayer }?.key
 
         return SolanaInspection(
             feePayerAddress = feePayer,
@@ -246,8 +258,36 @@ object SolanaTransaction {
             hasUnknownProgramInstructions = hasUnknown,
             totalOutflowLamports = totalOut,
             estimatedNetworkFeeLamports = netFee,
-            feePayerMatchesVault = feePayer == vaultSolanaAddress
+            feePayerMatchesVault = matchedIndex != null,
+            matchedAccountIndex = matchedIndex
         )
+    }
+
+    /**
+     * Signs a serialized Solana Message by locating the matching SLIP-0010 account index from seed.
+     */
+    fun signMessageAutoMatchAccount(
+        messageBytes: ByteArray,
+        seed: ByteArray,
+        preferredIndex: Int? = null,
+        maxAccountScan: Int = 25
+    ): SignedSolanaTx {
+        val msg = parseMessage(messageBytes)
+        require(msg.numRequiredSignatures == 1) { "Only single-signer Solana transactions are supported" }
+        val targetPubKey = msg.accountKeys[0]
+        if (preferredIndex != null) {
+            val kp = SolanaKeypair.deriveFromSeed(seed, preferredIndex)
+            val matches = kp.publicKey32.contentEquals(targetPubKey)
+            kp.wipe()
+            if (matches) return signMessageToWireTx(messageBytes, seed, preferredIndex)
+        }
+        for (idx in 0 until maxAccountScan) {
+            val kp = SolanaKeypair.deriveFromSeed(seed, idx)
+            val matches = kp.publicKey32.contentEquals(targetPubKey)
+            kp.wipe()
+            if (matches) return signMessageToWireTx(messageBytes, seed, idx)
+        }
+        throw IllegalArgumentException("Solana fee payer ${Base58.encode(targetPubKey)} does not match any derived account (0..${maxAccountScan - 1}) in this vault")
     }
 
     /**

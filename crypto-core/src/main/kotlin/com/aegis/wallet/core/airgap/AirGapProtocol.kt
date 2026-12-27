@@ -32,8 +32,15 @@ object AirGapProtocol {
     private const val CHUNK_SIZE_CHARS = 520
 
     @Serializable
+    data class SolanaPublicAccount(
+        val accountIndex: Int,
+        val address: String,
+        val label: String = "SOL Account #$accountIndex"
+    )
+
+    @Serializable
     data class WatchOnlyPairingPayload(
-        val version: Int = 1,
+        val version: Int = 2,
         val network: String = "mainnet",
         val label: String = "Cold Vault",
         val btcMasterFingerprint: String,
@@ -42,8 +49,18 @@ object AirGapProtocol {
         val btcReceivePubKeyHex0: String,
         val btcChangeAddress0: String,
         val btcChangePubKeyHex0: String,
-        val solanaAddress: String
-    )
+        val solanaAddress: String,
+        val btcReceiveCount: Int = 1,
+        val solanaAccounts: List<SolanaPublicAccount> = emptyList()
+    ) {
+        fun resolvedSolanaAccounts(): List<SolanaPublicAccount> {
+            return if (solanaAccounts.isNotEmpty()) {
+                solanaAccounts
+            } else {
+                listOf(SolanaPublicAccount(0, solanaAddress, "SOL Account #0"))
+            }
+        }
+    }
 
     @Serializable
     data class SolanaAirGapPayload(

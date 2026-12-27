@@ -216,6 +216,8 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                     )
                     ColdTab.PAIR_KEYS -> ColdPairAndKeysTab(
                         pairing = state.pairingPayload!!,
+                        onAddBtcAddress = { viewModel.addNextBitcoinAddress() },
+                        onAddSolAccount = { pin, label -> viewModel.addNextSolanaAccount(pin, label) },
                         onExportPairingFile = { payload ->
                             val jsonBytes = AirGapProtocol.json.encodeToString(
                                 AirGapProtocol.WatchOnlyPairingPayload.serializer(),
@@ -635,15 +637,22 @@ private fun ColdSignTab(
 @Composable
 private fun ColdPairAndKeysTab(
     pairing: AirGapProtocol.WatchOnlyPairingPayload,
+    onAddBtcAddress: () -> Unit,
+    onAddSolAccount: (String, String) -> Unit,
     onExportPairingFile: (AirGapProtocol.WatchOnlyPairingPayload) -> Unit
 ) {
     val qrPayload = remember(pairing) { AirGapProtocol.encodeWatchPairing(pairing) }
     var viewMode by remember { mutableStateOf("PAIR") }
+    var selectedBtcIdx by remember(pairing.btcReceiveCount) { mutableIntStateOf(0) }
+    var selectedSolIdx by remember(pairing.solanaAccounts) { mutableIntStateOf(0) }
+    var showAddSolBox by remember { mutableStateOf(false) }
+    var newSolLabel by remember { mutableStateOf("") }
+    var newSolPin by remember { mutableStateOf("") }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = { viewMode = "PAIR" }, modifier = Modifier.weight(1f)) { Text("Pairing QR") }
-        OutlinedButton(onClick = { viewMode = "BTC" }, modifier = Modifier.weight(1f)) { Text("BTC Addr") }
-        OutlinedButton(onClick = { viewMode = "SOL" }, modifier = Modifier.weight(1f)) { Text("SOL Addr") }
+        OutlinedButton(onClick = { viewMode = "BTC" }, modifier = Modifier.weight(1f)) { Text("BTC (${pairing.btcReceiveCount})") }
+        OutlinedButton(onClick = { viewMode = "SOL" }, modifier = Modifier.weight(1f)) { Text("SOL (${pairing.resolvedSolanaAccounts().size})") }
     }
 
     when (viewMode) {
@@ -651,7 +660,7 @@ private fun ColdPairAndKeysTab(
             AnimatedAirGapQrDisplay(
                 payload = qrPayload,
                 title = "Watch-Only Pairing QR (Public Keys Only)",
-                subtitle = "Scan this in Aegis Hot Wallet -> Pair Cold Vault. Contains ZERO private keys."
+                subtitle = "Includes ${pairing.btcReceiveCount} BTC addr(s) & ${pairing.resolvedSolanaAccounts().size} SOL account(s). ZERO private keys."
             )
             OutlinedButton(
                 onClick = { onExportPairingFile(pairing) },
@@ -659,22 +668,93 @@ private fun ColdPairAndKeysTab(
             ) { Text("Export Watch-Only Pairing JSON File") }
         }
         "BTC" -> {
+            val btcAddresses = remember(pairing.btcAccountZpub, pairing.btcReceiveCount) {
+                List(pairing.btcReceiveCount.coerceIn(1, 25)) { idx ->
+                    if (idx == 0) pairing.btcReceiveAddress0
+                    else com.aegis.wallet.core.bitcoin.BitcoinSigner.deriveWatchOnlyAddress(pairing.btcAccountZpub, 0, idx).first
+                }
+            }
+            val safeIdx = selectedBtcIdx.coerceIn(0, btcAddresses.lastIndex)
             SectionCard(borderColor = AegisColors.BitcoinOrange.copy(alpha = 0.55f)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Verified Cold BTC Mainnet Address", fontWeight = FontWeight.Bold, color = AegisColors.BitcoinOrange)
-                    StaticQrImage(content = pairing.btcReceiveAddress0)
-                    Text(pairing.btcReceiveAddress0, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
-                    Text("Path: m/84'/0'/0'/0/0 • zpub fingerprint: ${pairing.btcMasterFingerprint}", style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
+                    Text("Verified Cold BTC Mainnet Address #$safeIdx", fontWeight = FontWeight.Bold, color = AegisColors.BitcoinOrange)
+                    StaticQrImage(content = btcAddresses[safeIdx])
+                    Text(btcAddresses[safeIdx], style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
+                    Text("Path: m/84'/0'/0'/0/$safeIdx • Fingerprint: ${pairing.btcMasterFingerprint}", style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (btcAddresses.size > 1) {
+                            OutlinedButton(
+                                onClick = { selectedBtcIdx = (safeIdx + 1) % btcAddresses.size },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Next (${safeIdx + 1}/${btcAddresses.size})") }
+                        }
+                        Button(
+                            onClick = {
+                                onAddBtcAddress()
+                                selectedBtcIdx = pairing.btcReceiveCount
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("+ Add BTC Addr") }
+                    }
                 }
             }
         }
         "SOL" -> {
+            val solAccounts = pairing.resolvedSolanaAccounts()
+            val safeIdx = selectedSolIdx.coerceIn(0, solAccounts.lastIndex)
+            val currentSol = solAccounts[safeIdx]
             SectionCard(borderColor = AegisColors.SolanaMint.copy(alpha = 0.55f)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Verified Cold SOL Mainnet Address", fontWeight = FontWeight.Bold, color = AegisColors.SolanaMint)
-                    StaticQrImage(content = pairing.solanaAddress)
-                    Text(pairing.solanaAddress, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
-                    Text("Path: m/44'/501'/0'/0' (SLIP-0010 Ed25519)", style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
+                    Text("Verified Cold ${currentSol.label}", fontWeight = FontWeight.Bold, color = AegisColors.SolanaMint)
+                    StaticQrImage(content = currentSol.address)
+                    Text(currentSol.address, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
+                    Text("Path: m/44'/501'/${currentSol.accountIndex}'/0' (SLIP-0010 Ed25519)", style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (solAccounts.size > 1) {
+                            OutlinedButton(
+                                onClick = { selectedSolIdx = (safeIdx + 1) % solAccounts.size },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Next (${safeIdx + 1}/${solAccounts.size})") }
+                        }
+                        Button(
+                            onClick = { showAddSolBox = !showAddSolBox },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("+ Add SOL Acct") }
+                    }
+                }
+            }
+            if (showAddSolBox) {
+                SectionCard(borderColor = AegisColors.ColdCyan) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Derive Next Cold Solana Account Offline", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                        OutlinedTextField(
+                            value = newSolLabel,
+                            onValueChange = { newSolLabel = it },
+                            label = { Text("Account Label (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = newSolPin,
+                            onValueChange = { if (it.length <= 24) newSolPin = it },
+                            label = { Text("Cold Vault PIN to Derive Key") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                onAddSolAccount(newSolPin, newSolLabel)
+                                newSolPin = ""
+                                newSolLabel = ""
+                                showAddSolBox = false
+                                selectedSolIdx = solAccounts.size
+                            },
+                            enabled = newSolPin.length >= 6,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Derive Offline SOL Account") }
+                    }
                 }
             }
         }

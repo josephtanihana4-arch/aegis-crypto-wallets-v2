@@ -7,6 +7,7 @@ import com.aegis.hotwallet.data.ActiveWalletMode
 import com.aegis.hotwallet.data.HotWalletRepository
 import com.aegis.hotwallet.data.HotWalletSettings
 import com.aegis.hotwallet.data.PublicAccountCache
+import com.aegis.hotwallet.data.SavedAddress
 import com.aegis.hotwallet.network.BitcoinMainnetApi
 import com.aegis.hotwallet.network.BitcoinTxRecord
 import com.aegis.hotwallet.network.LiveSpotPrices
@@ -32,9 +33,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Base64
+import java.util.Locale
 import kotlin.math.roundToLong
 
 enum class CryptoAsset { BTC, SOL }
+
+data class DerivedBtcReceiveAddress(
+    val index: Int,
+    val path: String,
+    val address: String
+)
 
 data class PendingColdTransfer(
     val asset: CryptoAsset,
@@ -46,12 +54,32 @@ data class PendingColdTransfer(
     val signedRawBroadcastPayload: String? = null // BTC rawHex or SOL wireBase64
 )
 
+data class SendDraft(
+    val asset: CryptoAsset = CryptoAsset.BTC,
+    val recipient: String = "",
+    val amountText: String = "",
+    val contactLabel: String? = null
+)
+
 data class HotWalletUiState(
     val hasHotWallet: Boolean = false,
     val hotAccount: PublicAccountCache? = null,
     val pairedColdVault: AirGapProtocol.WatchOnlyPairingPayload? = null,
     val activeMode: ActiveWalletMode = ActiveWalletMode.HOT_SIGNER,
     val settings: HotWalletSettings = HotWalletSettings(),
+
+    // Multi-address HD selection
+    val activeBtcReceiveIndex: Int = 0,
+    val activeSolanaAccountIndex: Int = 0,
+    val solanaBalancesByAddress: Map<String, Long> = emptyMap(),
+
+    // Saved BTC & SOL Address Book (contacts / external watch addresses)
+    val savedAddresses: List<SavedAddress> = emptyList(),
+    val savedAddressLiveBalances: Map<String, String> = emptyMap(),
+    val checkingBalanceId: String? = null,
+
+    // Pre-filled send draft (from Address Book 1-tap Send or BIP-21 / Solana Pay QR)
+    val sendDraft: SendDraft = SendDraft(),
 
     // Live Mainnet market & chain state
     val isRefreshing: Boolean = false,
@@ -93,14 +121,45 @@ data class HotWalletUiState(
             }
         }
 
-    val activeSolAddress: String?
+    val activeBtcReceiveCount: Int
         get() = when (activeMode) {
-            ActiveWalletMode.HOT_SIGNER -> hotAccount?.solanaAddress
-            ActiveWalletMode.COLD_WATCH_ONLY -> pairedColdVault?.solanaAddress
+            ActiveWalletMode.HOT_SIGNER -> (hotAccount?.btcReceiveCount ?: 1).coerceIn(1, 25)
+            ActiveWalletMode.COLD_WATCH_ONLY -> (pairedColdVault?.btcReceiveCount ?: 1).coerceIn(1, 25)
         }
 
-    val btcTotalSats: Long get() = btcConfirmedSats + btcUnconfirmedSats
+    val derivedBtcReceiveAddresses: List<DerivedBtcReceiveAddress>
+        get() {
+            val id = activeBtcIdentity ?: return emptyList()
+            return List(activeBtcReceiveCount) { idx ->
+                val addr = if (idx == 0) {
+                    id.receiveAddress0
+                } else {
+                    BitcoinSigner.deriveWatchOnlyAddress(id.accountZpub, 0, idx).first
+                }
+                DerivedBtcReceiveAddress(idx, "m/84'/0'/0'/0/$idx", addr)
+            }
+        }
 
+    val activeBtcReceiveAddress: String
+        get() {
+            val list = derivedBtcReceiveAddresses
+            return list.getOrNull(activeBtcReceiveIndex)?.address ?: list.firstOrNull()?.address.orEmpty()
+        }
+
+    val activeSolanaAccounts: List<AirGapProtocol.SolanaPublicAccount>
+        get() = when (activeMode) {
+            ActiveWalletMode.HOT_SIGNER -> hotAccount?.resolvedSolanaAccounts().orEmpty()
+            ActiveWalletMode.COLD_WATCH_ONLY -> pairedColdVault?.resolvedSolanaAccounts().orEmpty()
+        }
+
+    val activeSolAccount: AirGapProtocol.SolanaPublicAccount?
+        get() = activeSolanaAccounts.firstOrNull { it.accountIndex == activeSolanaAccountIndex }
+            ?: activeSolanaAccounts.firstOrNull()
+
+    val activeSolAddress: String?
+        get() = activeSolAccount?.address
+
+    val btcTotalSats: Long get() = btcConfirmedSats + btcUnconfirmedSats
     val btcUsdValue: Double get() = (btcTotalSats / 100_000_000.0) * (prices?.btcUsd ?: 0.0)
     val solUsdValue: Double get() = (solLamports / 1_000_000_000.0) * (prices?.solUsd ?: 0.0)
     val totalUsdValue: Double get() = btcUsdValue + solUsdValue
@@ -123,6 +182,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         val hotPub = repo.getHotPublicAccount()
         val cold = repo.getPairedColdVault()
         val settings = repo.getSettings()
+        val saved = repo.getSavedAddresses()
         val mode = when {
             hotPub != null -> ActiveWalletMode.HOT_SIGNER
             cold != null -> ActiveWalletMode.COLD_WATCH_ONLY
@@ -134,7 +194,8 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                 hotAccount = hotPub,
                 pairedColdVault = cold,
                 activeMode = mode,
-                settings = settings
+                settings = settings,
+                savedAddresses = saved
             )
         }
         if (hotPub != null || cold != null) {
@@ -154,6 +215,8 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                         hasHotWallet = true,
                         hotAccount = pub,
                         activeMode = ActiveWalletMode.HOT_SIGNER,
+                        activeBtcReceiveIndex = 0,
+                        activeSolanaAccountIndex = 0,
                         errorMessage = null,
                         statusBanner = "Hot Wallet initialized on Bitcoin & Solana Mainnet"
                     )
@@ -179,8 +242,10 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     it.copy(
                         pairedColdVault = pairing,
                         activeMode = ActiveWalletMode.COLD_WATCH_ONLY,
+                        activeBtcReceiveIndex = 0,
+                        activeSolanaAccountIndex = pairing.resolvedSolanaAccounts().firstOrNull()?.accountIndex ?: 0,
                         errorMessage = null,
-                        statusBanner = "Paired Cold Vault '${pairing.label}' (Watch-Only — zero private keys on Hot device)"
+                        statusBanner = "Paired Cold Vault '${pairing.label}' (${pairing.btcReceiveCount} BTC & ${pairing.resolvedSolanaAccounts().size} SOL address(es))"
                     )
                 }
                 refreshPortfolio()
@@ -198,22 +263,191 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         _state.update {
             it.copy(
                 activeMode = mode,
+                activeBtcReceiveIndex = 0,
+                activeSolanaAccountIndex = 0,
                 pendingColdTransfer = null,
                 btcConfirmedSats = 0L,
                 btcUnconfirmedSats = 0L,
                 btcUtxos = emptyList(),
                 btcRecentTxs = emptyList(),
                 solLamports = 0L,
-                solRecentSigs = emptyList()
+                solRecentSigs = emptyList(),
+                solanaBalancesByAddress = emptyMap()
             )
         }
         refreshPortfolio()
+    }
+
+    // ---- Saved BTC & SOL Address Book ----
+
+    fun addSavedAddress(label: String, asset: CryptoAsset, address: String, note: String) {
+        runCatching {
+            repo.addSavedAddress(label, asset.name, address, note)
+        }.onSuccess { updated ->
+            _state.update {
+                it.copy(
+                    savedAddresses = updated,
+                    errorMessage = null,
+                    statusBanner = "Added ${asset.name} Mainnet address '$label' to Address Book"
+                )
+            }
+        }.onFailure { err ->
+            _state.update { it.copy(errorMessage = err.message ?: "Could not save address") }
+        }
+    }
+
+    fun deleteSavedAddress(id: String) {
+        val updated = repo.deleteSavedAddress(id)
+        _state.update {
+            it.copy(
+                savedAddresses = updated,
+                savedAddressLiveBalances = it.savedAddressLiveBalances - id,
+                statusBanner = "Address removed"
+            )
+        }
+    }
+
+    fun checkSavedAddressLiveBalance(entry: SavedAddress) {
+        val settings = _state.value.settings
+        viewModelScope.launch {
+            _state.update { it.copy(checkingBalanceId = entry.id, errorMessage = null) }
+            runCatching {
+                if (entry.asset == "BTC") {
+                    val sats = btcApi.fetchSingleAddressBalanceSats(entry.address, settings.customBtcApiUrl)
+                    String.format(Locale.US, "%.8f BTC (%d sats)", sats / 1e8, sats)
+                } else {
+                    val lamports = solRpc.getBalance(entry.address, settings.customSolRpcUrl)
+                    String.format(Locale.US, "%.6f SOL (%d lamports)", lamports / 1e9, lamports)
+                }
+            }.onSuccess { formatted ->
+                _state.update {
+                    it.copy(
+                        checkingBalanceId = null,
+                        savedAddressLiveBalances = it.savedAddressLiveBalances + (entry.id to formatted)
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        checkingBalanceId = null,
+                        errorMessage = "Live Mainnet lookup failed for ${entry.label}: ${err.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- Multi-Address HD Wallet Expansion (Real BIP-84 & SLIP-0010) ----
+
+    fun addNextBitcoinReceiveAddress() {
+        runCatching {
+            if (_state.value.activeMode == ActiveWalletMode.HOT_SIGNER) {
+                val updated = repo.incrementHotBtcReceiveCount()
+                _state.update {
+                    it.copy(
+                        hotAccount = updated,
+                        activeBtcReceiveIndex = updated.btcReceiveCount - 1,
+                        errorMessage = null,
+                        statusBanner = "Derived real Bitcoin Mainnet address m/84'/0'/0'/0/${updated.btcReceiveCount - 1}"
+                    )
+                }
+            } else {
+                val updated = repo.incrementColdBtcReceiveCount()
+                _state.update {
+                    it.copy(
+                        pairedColdVault = updated,
+                        activeBtcReceiveIndex = updated.btcReceiveCount - 1,
+                        errorMessage = null,
+                        statusBanner = "Derived watch-only Cold BTC address m/84'/0'/0'/0/${updated.btcReceiveCount - 1} from zpub"
+                    )
+                }
+            }
+            refreshPortfolio()
+        }.onFailure { err ->
+            _state.update { it.copy(errorMessage = err.message ?: "Unable to derive new BTC address") }
+        }
+    }
+
+    fun selectActiveBtcReceiveIndex(index: Int) {
+        val max = _state.value.activeBtcReceiveCount - 1
+        _state.update { it.copy(activeBtcReceiveIndex = index.coerceIn(0, max)) }
+    }
+
+    fun addNextHotSolanaAccount(pin: String, label: String) {
+        viewModelScope.launch {
+            runCatching {
+                repo.deriveAndAddHotSolanaAccount(pin, label)
+            }.onSuccess { updated ->
+                val added = updated.resolvedSolanaAccounts().last()
+                _state.update {
+                    it.copy(
+                        hotAccount = updated,
+                        activeSolanaAccountIndex = added.accountIndex,
+                        errorMessage = null,
+                        statusBanner = "Derived real Solana account m/44'/501'/${added.accountIndex}'/0' (${added.address.take(8)}…)"
+                    )
+                }
+                refreshPortfolio()
+            }.onFailure { err ->
+                _state.update { it.copy(errorMessage = err.message ?: "Failed to derive new Solana account (check PIN)") }
+            }
+        }
+    }
+
+    fun selectActiveSolanaAccount(accountIndex: Int) {
+        _state.update { it.copy(activeSolanaAccountIndex = accountIndex) }
+        refreshPortfolio()
+    }
+
+    // ---- Send Draft Helpers (Address Book -> Send & BIP-21 / Solana Pay QR) ----
+
+    fun updateSendDraft(
+        asset: CryptoAsset? = null,
+        recipient: String? = null,
+        amountText: String? = null,
+        contactLabel: String? = null,
+        clearContactLabel: Boolean = false
+    ) {
+        _state.update { s ->
+            s.copy(
+                sendDraft = s.sendDraft.copy(
+                    asset = asset ?: s.sendDraft.asset,
+                    recipient = recipient ?: s.sendDraft.recipient,
+                    amountText = amountText ?: s.sendDraft.amountText,
+                    contactLabel = if (clearContactLabel) null else (contactLabel ?: s.sendDraft.contactLabel)
+                )
+            )
+        }
+    }
+
+    fun estimateMaxSendBtcSats(recipientAddress: String?, feeRateSatPerVByte: Long): Long {
+        val s = _state.value
+        val btcPrice = s.prices?.btcUsd ?: 90_000.0
+        return BitcoinTxBuilder.estimateMaxSendableSats(
+            utxos = s.btcUtxos,
+            recipientAddress = recipientAddress,
+            feeRateSatPerVByte = feeRateSatPerVByte,
+            btcUsdPrice = btcPrice,
+            treasuryAddress = s.settings.btcTreasuryAddress.takeIf { it.isNotBlank() }
+        )
+    }
+
+    fun estimateMaxSendSolLamports(): Long {
+        val s = _state.value
+        val solPrice = s.prices?.solUsd ?: 180.0
+        val svcQuote = FeePolicy.calculateSolanaServiceFee(
+            solUsdPrice = solPrice,
+            treasuryAddress = s.settings.solTreasuryAddress.takeIf { it.isNotBlank() }
+        )
+        val reserve = SolanaKeypair.BASE_NETWORK_FEE_LAMPORTS + svcQuote.onChainLamports
+        return (s.solLamports - reserve).coerceAtLeast(0L)
     }
 
     fun refreshPortfolio() {
         val snapshot = _state.value
         val btcId = snapshot.activeBtcIdentity
         val solAddr = snapshot.activeSolAddress
+        val allSolAccounts = snapshot.activeSolanaAccounts
         if (btcId == null && solAddr == null) return
 
         viewModelScope.launch {
@@ -223,7 +457,13 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             val priceJob = async { runCatching { priceApi.fetchSpotPrices() } }
             val btcJob = async {
                 btcId?.let { id ->
-                    runCatching { btcApi.fetchPortfolio(id, snapshot.settings.customBtcApiUrl) }
+                    runCatching {
+                        btcApi.fetchPortfolio(
+                            identity = id,
+                            receiveCount = snapshot.activeBtcReceiveCount,
+                            customBaseUrl = snapshot.settings.customBtcApiUrl
+                        )
+                    }
                 }
             }
             val solJob = async {
@@ -231,10 +471,21 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     runCatching { solRpc.fetchPortfolio(addr, snapshot.settings.customSolRpcUrl) }
                 }
             }
+            val extraSolJob = async {
+                val map = mutableMapOf<String, Long>()
+                for (acct in allSolAccounts) {
+                    if (acct.address != solAddr) {
+                        runCatching { solRpc.getBalance(acct.address, snapshot.settings.customSolRpcUrl) }
+                            .onSuccess { map[acct.address] = it }
+                    }
+                }
+                map
+            }
 
             val priceRes = priceJob.await()
             val btcRes = btcJob.await()
             val solRes = solJob.await()
+            val extraSolBalances = extraSolJob.await()
 
             priceRes.onFailure { errors.add("Prices: ${it.message}") }
             btcRes?.onFailure { errors.add("Bitcoin API: ${it.message}") }
@@ -243,6 +494,12 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             _state.update { s ->
                 val btcData = btcRes?.getOrNull()
                 val solData = solRes?.getOrNull()
+                val updatedSolMap = s.solanaBalancesByAddress.toMutableMap().apply {
+                    putAll(extraSolBalances)
+                    if (solAddr != null && solData != null) {
+                        this[solAddr] = solData.lamports
+                    }
+                }
                 s.copy(
                     isRefreshing = false,
                     prices = priceRes.getOrNull() ?: s.prices,
@@ -254,6 +511,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     solLamports = solData?.lamports ?: s.solLamports,
                     solRecentSigs = solData?.recentSignatures ?: s.solRecentSigs,
                     solRpcUsed = solData?.rpcEndpointUsed ?: s.solRpcUsed,
+                    solanaBalancesByAddress = updatedSolMap,
                     errorMessage = errors.takeIf { it.isNotEmpty() }?.joinToString(" | ")
                 )
             }
@@ -279,8 +537,12 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                 val btcPrice = current.prices?.btcUsd
                     ?: runCatching { priceApi.fetchSpotPrices().btcUsd }.getOrDefault(90_000.0)
 
-                // Always pull fresh UTXOs right before building a Mainnet transaction
-                val freshBtc = btcApi.fetchPortfolio(btcId, current.settings.customBtcApiUrl)
+                // Always pull fresh UTXOs across ALL derived BIP-84 addresses before building a Mainnet tx
+                val freshBtc = btcApi.fetchPortfolio(
+                    identity = btcId,
+                    receiveCount = current.activeBtcReceiveCount,
+                    customBaseUrl = current.settings.customBtcApiUrl
+                )
                 val plan = BitcoinTxBuilder.buildTransaction(
                     utxos = freshBtc.utxos,
                     accountIdentity = btcId,
@@ -301,6 +563,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     _state.update {
                         it.copy(
                             isSending = false,
+                            sendDraft = SendDraft(asset = CryptoAsset.BTC),
                             lastBroadcastAsset = CryptoAsset.BTC,
                             lastBroadcastTxId = broadcastTxId,
                             statusBanner = "Broadcasted Bitcoin Mainnet TX: $broadcastTxId"
@@ -308,13 +571,12 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     refreshPortfolio()
                 } else {
-                    // Cold Watch-Only: construct BIP-174 binary PSBT for offline Cold Vault signing!
                     val psbtBytes = Psbt.createUnsignedPsbt(plan.unsignedTx)
                     val qrPayload = AirGapProtocol.encodeUnsignedPsbt(psbtBytes)
                     val summary = listOf(
                         "Network" to "Bitcoin Mainnet (BIP-84 SegWit)",
                         "Recipient" to recipientAddress.trim(),
-                        "Send Amount" to "${plan.recipientAmountSats} sats (${"%.8f".format(plan.recipientAmountSats / 1e8)} BTC)",
+                        "Send Amount" to "${plan.recipientAmountSats} sats (${"%.8f".format(Locale.US, plan.recipientAmountSats / 1e8)} BTC)",
                         "Miner Fee" to "${plan.minerFeeSats} sats (${plan.feeRateSatPerVByte} sat/vB, ~${plan.estimatedVBytes} vB)",
                         "App Service Fee" to plan.serviceFeeQuote.explanation,
                         "Change Returning" to "${plan.changeAmountSats} sats"
@@ -344,7 +606,9 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         pinForHotSign: String?
     ) {
         val current = _state.value
-        val senderAddr = current.activeSolAddress ?: return
+        val activeSol = current.activeSolAccount ?: return
+        val senderAddr = activeSol.address
+        val senderAccountIdx = activeSol.accountIndex
         viewModelScope.launch {
             _state.update { it.copy(isSending = true, errorMessage = null, statusBanner = null) }
             runCatching {
@@ -362,7 +626,6 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                 val customRpc = current.settings.customSolRpcUrl
                 val treasuryAddr = current.settings.solTreasuryAddress.trim().takeIf { it.isNotEmpty() }
 
-                // Check treasury on-chain balance to protect against InsufficientFundsForRent on new 0-SOL treasury accounts
                 val treasuryLamports = if (treasuryAddr != null && SolanaKeypair.isValidSolanaAddress(treasuryAddr)) {
                     runCatching { solRpc.getBalance(treasuryAddr, customRpc) }.getOrNull()
                 } else null
@@ -388,7 +651,6 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
 
-                // Fetch live Mainnet-Beta finalized blockhash and verify sender balance
                 val liveBalance = solRpc.getBalance(senderAddr, customRpc)
                 val blockhashRes = solRpc.getLatestBlockhash(customRpc)
                 val messageBytes = SolanaTransaction.buildTransferMessage(
@@ -402,19 +664,20 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 val totalNeeded = amountLamports + serviceFeeQuote.onChainLamports + liveNetworkFee
                 require(liveBalance >= totalNeeded) {
-                    "Insufficient SOL balance: available ${"%.6f".format(liveBalance / 1e9)} SOL, need ${"%.6f".format(totalNeeded / 1e9)} SOL (including $liveNetworkFee lamports network fee)"
+                    "Insufficient SOL balance: available ${"%.6f".format(Locale.US, liveBalance / 1e9)} SOL, need ${"%.6f".format(Locale.US, totalNeeded / 1e9)} SOL (including $liveNetworkFee lamports network fee)"
                 }
 
                 if (current.activeMode == ActiveWalletMode.HOT_SIGNER) {
                     val pin = pinForHotSign?.takeIf { it.length >= 6 }
                         ?: throw IllegalArgumentException("Enter your Hot Wallet PIN to sign")
                     val signed = repo.withUnlockedHotSeed(pin) { seed ->
-                        SolanaTransaction.signMessageToWireTx(messageBytes, seed, 0)
+                        SolanaTransaction.signMessageToWireTx(messageBytes, seed, senderAccountIdx)
                     }
                     val sig = solRpc.sendTransaction(signed.wireBase64, customRpc)
                     _state.update {
                         it.copy(
                             isSending = false,
+                            sendDraft = SendDraft(asset = CryptoAsset.SOL),
                             lastBroadcastAsset = CryptoAsset.SOL,
                             lastBroadcastTxId = sig,
                             statusBanner = "Broadcasted Solana Mainnet-Beta TX: $sig"
@@ -422,7 +685,6 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     refreshPortfolio()
                 } else {
-                    // Cold Watch-Only: export unsigned Solana Message via QR & .soltx.json file
                     val qrPayload = AirGapProtocol.encodeUnsignedSolana(
                         messageBytes = messageBytes,
                         feePayerAddress = senderAddr,
@@ -440,9 +702,10 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
 
                     val summary = listOf(
                         "Network" to "Solana Mainnet-Beta (Ed25519)",
+                        "From Account" to "${activeSol.label} (m/44'/501'/$senderAccountIdx'/0')",
                         "Recipient" to cleanRecipient,
-                        "Send Amount" to "${"%.6f".format(amountLamports / 1e9)} SOL ($amountLamports lamports)",
-                        "Validator Network Fee" to "$liveNetworkFee lamports (${"%.6f".format(liveNetworkFee / 1e9)} SOL)",
+                        "Send Amount" to "${"%.6f".format(Locale.US, amountLamports / 1e9)} SOL ($amountLamports lamports)",
+                        "Validator Network Fee" to "$liveNetworkFee lamports (${"%.6f".format(Locale.US, liveNetworkFee / 1e9)} SOL)",
                         "App Service Fee" to serviceFeeQuote.explanation,
                         "Recent Blockhash" to "${blockhashRes.blockhash.take(12)}… (sign within ~60 sec)"
                     )
@@ -465,10 +728,6 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    /**
-     * Imports a signed PSBT (binary or QR text) or signed Solana wire tx from the Cold Vault,
-     * cryptographically verifies all signatures, and readies it for live Mainnet broadcast.
-     */
     fun processSignedFromColdVault(rawTextOrNull: String?, rawBytesOrNull: ByteArray?) {
         viewModelScope.launch {
             runCatching {
@@ -625,6 +884,8 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             s.copy(
                 pairedColdVault = null,
                 activeMode = ActiveWalletMode.HOT_SIGNER,
+                activeBtcReceiveIndex = 0,
+                activeSolanaAccountIndex = 0,
                 pendingColdTransfer = null,
                 statusBanner = "Cold Vault unpaired"
             )
@@ -639,6 +900,8 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                 hasHotWallet = false,
                 hotAccount = null,
                 revealedMnemonic = null,
+                activeBtcReceiveIndex = 0,
+                activeSolanaAccountIndex = 0,
                 activeMode = if (s.pairedColdVault != null) ActiveWalletMode.COLD_WATCH_ONLY else ActiveWalletMode.HOT_SIGNER,
                 statusBanner = "Local Hot Wallet securely wiped"
             )

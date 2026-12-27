@@ -99,10 +99,46 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    /**
-     * Parses an unsigned BTC BIP-174 PSBT or unsigned Solana Message offline (from QR or file)
-     * and extracts cryptographically verified transaction details for human review before signing.
-     */
+    fun addNextBitcoinAddress() {
+        runCatching {
+            repo.addNextBitcoinAddress()
+        }.onSuccess { updated ->
+            _state.update {
+                it.copy(
+                    pairingPayload = updated,
+                    errorMessage = null,
+                    statusBanner = "Derived offline BTC Mainnet address m/84'/0'/0'/0/${updated.btcReceiveCount - 1}"
+                )
+            }
+        }.onFailure { err ->
+            _state.update { it.copy(errorMessage = err.message ?: "Unable to derive BTC address") }
+        }
+    }
+
+    fun addNextSolanaAccount(pin: String, label: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(isBusy = true, errorMessage = null) }
+            runCatching {
+                withContext(Dispatchers.Default) {
+                    repo.deriveAndAddSolanaAccount(pin, label)
+                }
+            }.onSuccess { updated ->
+                val added = updated.resolvedSolanaAccounts().last()
+                _state.update {
+                    it.copy(
+                        isBusy = false,
+                        pairingPayload = updated,
+                        statusBanner = "Derived offline SOL account m/44'/501'/${added.accountIndex}'/0'. Re-scan Pairing QR in Hot Wallet to sync."
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(isBusy = false, errorMessage = err.message ?: "Failed to derive SOL account (check PIN)")
+                }
+            }
+        }
+    }
+
     fun inspectIncomingUnsigned(rawText: String?, rawBytes: ByteArray?) {
         val pairing = _state.value.pairingPayload ?: return
         val btcIdentity = repo.getBitcoinIdentity() ?: return
@@ -133,9 +169,10 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
                             PendingOfflineReview.BitcoinReview(psbtBytes, inspection)
                         }
                         is AirGapProtocol.DecodedPayload.UnsignedSolanaTx -> {
+                            val solMap = pairing.resolvedSolanaAccounts().associate { it.accountIndex to it.address }
                             val inspection = SolanaTransaction.inspectMessageForColdVault(
                                 decoded.messageBytes,
-                                pairing.solanaAddress
+                                solMap
                             )
                             PendingOfflineReview.SolanaReview(
                                 rawMessageBytes = decoded.messageBytes,
@@ -158,13 +195,8 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    /**
-     * Authorizes signing using the Cold Vault PIN, signs offline, verifies the generated signature,
-     * wipes private key material from memory, and returns the Signed QR + offline file payload.
-     */
     fun approveAndSignOffline(pin: String) {
         val review = _state.value.pendingReview ?: return
-        val pairing = _state.value.pairingPayload ?: return
 
         viewModelScope.launch {
             _state.update { it.copy(isBusy = true, errorMessage = null) }
@@ -184,14 +216,19 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
                                 )
                             }
                             is PendingOfflineReview.SolanaReview -> {
-                                val signed = SolanaTransaction.signMessageToWireTx(review.rawMessageBytes, seed, 0)
-                                val qr = AirGapProtocol.encodeSignedSolana(signed.wireBytes, pairing.solanaAddress)
+                                val signed = SolanaTransaction.signMessageAutoMatchAccount(
+                                    messageBytes = review.rawMessageBytes,
+                                    seed = seed,
+                                    preferredIndex = review.inspection.matchedAccountIndex
+                                )
+                                val feePayer = review.inspection.feePayerAddress
+                                val qr = AirGapProtocol.encodeSignedSolana(signed.wireBytes, feePayer)
                                 val fileJson = AirGapProtocol.json.encodeToString(
                                     AirGapProtocol.SolanaAirGapPayload.serializer(),
                                     AirGapProtocol.SolanaAirGapPayload(
                                         signed = true,
                                         payloadBase64 = Base64.getEncoder().encodeToString(signed.wireBytes),
-                                        feePayerAddress = pairing.solanaAddress
+                                        feePayerAddress = feePayer
                                     )
                                 ).toByteArray(Charsets.UTF_8)
                                 SignedOfflineOutput(

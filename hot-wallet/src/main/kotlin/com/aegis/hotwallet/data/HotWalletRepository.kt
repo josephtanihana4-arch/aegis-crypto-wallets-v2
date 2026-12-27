@@ -3,6 +3,7 @@ package com.aegis.hotwallet.data
 import android.content.Context
 import com.aegis.wallet.core.airgap.AirGapProtocol
 import com.aegis.wallet.core.bitcoin.BitcoinAccountIdentity
+import com.aegis.wallet.core.bitcoin.BitcoinAddress
 import com.aegis.wallet.core.bitcoin.BitcoinSigner
 import com.aegis.wallet.core.crypto.Bip39
 import com.aegis.wallet.core.crypto.HashUtils
@@ -11,11 +12,22 @@ import com.aegis.wallet.ui.security.AndroidVaultStore
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.UUID
 
 enum class ActiveWalletMode {
     HOT_SIGNER,
     COLD_WATCH_ONLY
 }
+
+@Serializable
+data class SavedAddress(
+    val id: String = UUID.randomUUID().toString(),
+    val label: String,
+    val asset: String, // "BTC" or "SOL"
+    val address: String,
+    val note: String = "",
+    val addedAtEpochSec: Long = System.currentTimeMillis() / 1000L
+)
 
 @Serializable
 data class HotWalletSettings(
@@ -33,7 +45,9 @@ data class PublicAccountCache(
     val btcReceivePubKeyHex0: String,
     val btcChangeAddress0: String,
     val btcChangePubKeyHex0: String,
-    val solanaAddress: String
+    val solanaAddress: String,
+    val btcReceiveCount: Int = 1,
+    val solanaAccounts: List<AirGapProtocol.SolanaPublicAccount> = emptyList()
 ) {
     fun toBitcoinIdentity(): BitcoinAccountIdentity = BitcoinAccountIdentity(
         masterFingerprintHex = btcMasterFingerprint,
@@ -43,6 +57,14 @@ data class PublicAccountCache(
         changeAddress0 = btcChangeAddress0,
         changePubKeyHex0 = btcChangePubKeyHex0
     )
+
+    fun resolvedSolanaAccounts(): List<AirGapProtocol.SolanaPublicAccount> {
+        return if (solanaAccounts.isNotEmpty()) {
+            solanaAccounts
+        } else {
+            listOf(AirGapProtocol.SolanaPublicAccount(0, solanaAddress, "SOL Account #0"))
+        }
+    }
 }
 
 class HotWalletRepository(context: Context) {
@@ -75,6 +97,50 @@ class HotWalletRepository(context: Context) {
         prefs.edit().putString(KEY_SETTINGS, json.encodeToString(settings)).apply()
     }
 
+    // ---- Saved BTC & SOL Address Book ----
+
+    fun getSavedAddresses(): List<SavedAddress> {
+        val raw = prefs.getString(KEY_ADDRESS_BOOK, null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<SavedAddress>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun addSavedAddress(label: String, asset: String, rawAddress: String, note: String = ""): List<SavedAddress> {
+        val cleanLabel = label.trim()
+        val cleanAddr = rawAddress.trim()
+        val cleanAsset = asset.uppercase()
+        require(cleanLabel.isNotEmpty()) { "Enter a name or label for this address" }
+        when (cleanAsset) {
+            "BTC" -> require(BitcoinAddress.isValidMainnetAddress(cleanAddr)) {
+                "Invalid Bitcoin Mainnet address (expected bc1q..., bc1p..., 1..., or 3...)"
+            }
+            "SOL" -> require(SolanaKeypair.isValidSolanaAddress(cleanAddr)) {
+                "Invalid Solana Mainnet-Beta Base58 public key"
+            }
+            else -> throw IllegalArgumentException("Unsupported asset: $asset")
+        }
+        val current = getSavedAddresses().toMutableList()
+        require(current.none { it.asset == cleanAsset && it.address.equals(cleanAddr, ignoreCase = cleanAsset == "BTC") }) {
+            "This $cleanAsset address is already saved in your Address Book"
+        }
+        val entry = SavedAddress(
+            label = cleanLabel,
+            asset = cleanAsset,
+            address = cleanAddr,
+            note = note.trim()
+        )
+        current.add(0, entry)
+        prefs.edit().putString(KEY_ADDRESS_BOOK, json.encodeToString(current)).apply()
+        return current
+    }
+
+    fun deleteSavedAddress(id: String): List<SavedAddress> {
+        val updated = getSavedAddresses().filterNot { it.id == id }
+        prefs.edit().putString(KEY_ADDRESS_BOOK, json.encodeToString(updated)).apply()
+        return updated
+    }
+
+    // ---- Hot & Cold Multi-Address HD Derivation ----
+
     fun createOrImportHotWallet(mnemonic: String, pin: String): PublicAccountCache {
         require(Bip39.validateMnemonic(mnemonic)) { "Invalid BIP-39 mnemonic phrase or checksum" }
         val normalized = Bip39.normalizeWords(mnemonic).joinToString(" ")
@@ -90,13 +156,47 @@ class HotWalletRepository(context: Context) {
                 btcReceivePubKeyHex0 = btc.receivePubKeyHex0,
                 btcChangeAddress0 = btc.changeAddress0,
                 btcChangePubKeyHex0 = btc.changePubKeyHex0,
-                solanaAddress = solAddr
+                solanaAddress = solAddr,
+                btcReceiveCount = 1,
+                solanaAccounts = listOf(AirGapProtocol.SolanaPublicAccount(0, solAddr, "SOL Account #0"))
             )
             prefs.edit().putString(KEY_HOT_PUBLIC, json.encodeToString(pub)).apply()
             pub
         } finally {
             HashUtils.zeroOut(seed)
         }
+    }
+
+    fun incrementHotBtcReceiveCount(): PublicAccountCache {
+        val current = getHotPublicAccount() ?: error("No Hot Wallet configured")
+        val nextCount = (current.btcReceiveCount + 1).coerceAtMost(25)
+        val updated = current.copy(btcReceiveCount = nextCount)
+        prefs.edit().putString(KEY_HOT_PUBLIC, json.encodeToString(updated)).apply()
+        return updated
+    }
+
+    fun incrementColdBtcReceiveCount(): AirGapProtocol.WatchOnlyPairingPayload {
+        val current = getPairedColdVault() ?: error("No Cold Vault paired")
+        val nextCount = (current.btcReceiveCount + 1).coerceAtMost(25)
+        val updated = current.copy(btcReceiveCount = nextCount)
+        prefs.edit().putString(KEY_COLD_PAIRED, json.encodeToString(updated)).apply()
+        return updated
+    }
+
+    fun deriveAndAddHotSolanaAccount(pin: String, customLabel: String? = null): PublicAccountCache {
+        val current = getHotPublicAccount() ?: error("No Hot Wallet configured")
+        val existing = current.resolvedSolanaAccounts()
+        val nextIndex = (existing.maxOfOrNull { it.accountIndex } ?: -1) + 1
+        require(nextIndex < 25) { "Maximum 25 derived Solana accounts reached" }
+        val newAddress = withUnlockedHotSeed(pin) { seed ->
+            SolanaKeypair.deriveAddressFromSeed(seed, nextIndex)
+        }
+        val label = customLabel?.trim()?.takeIf { it.isNotEmpty() } ?: "SOL Account #$nextIndex"
+        val updated = current.copy(
+            solanaAccounts = existing + AirGapProtocol.SolanaPublicAccount(nextIndex, newAddress, label)
+        )
+        prefs.edit().putString(KEY_HOT_PUBLIC, json.encodeToString(updated)).apply()
+        return updated
     }
 
     fun unlockHotMnemonic(pin: String): String = vaultStore.loadMnemonic(pin)
@@ -112,8 +212,7 @@ class HotWalletRepository(context: Context) {
     }
 
     fun savePairedColdVault(pairing: AirGapProtocol.WatchOnlyPairingPayload) {
-        // Validate addresses strictly as Mainnet before saving
-        require(com.aegis.wallet.core.bitcoin.BitcoinAddress.isValidMainnetAddress(pairing.btcReceiveAddress0)) {
+        require(BitcoinAddress.isValidMainnetAddress(pairing.btcReceiveAddress0)) {
             "Invalid Bitcoin Mainnet receive address in pairing QR"
         }
         require(SolanaKeypair.isValidSolanaAddress(pairing.solanaAddress)) {
@@ -135,5 +234,6 @@ class HotWalletRepository(context: Context) {
         private const val KEY_HOT_PUBLIC = "hot_public_cache_v1"
         private const val KEY_COLD_PAIRED = "cold_paired_watch_v1"
         private const val KEY_SETTINGS = "hot_settings_v1"
+        private const val KEY_ADDRESS_BOOK = "saved_address_book_v1"
     }
 }

@@ -274,7 +274,11 @@ object Psbt {
      * Offline Cold Wallet inspection: decodes every output address directly from scriptPubKey
      * and cryptographically verifies whether change outputs belong to this Cold Vault's seed.
      */
-    fun inspectForColdVault(psbtBytes: ByteArray, vaultIdentity: BitcoinAccountIdentity): PsbtInspection {
+    fun inspectForColdVault(
+        psbtBytes: ByteArray,
+        vaultIdentity: BitcoinAccountIdentity,
+        scanAddressLimit: Int = 50
+    ): PsbtInspection {
         val doc = parse(psbtBytes)
         val totalIn = doc.inputMaps.sumOf {
             it.witnessUtxoValueSats ?: throw IllegalArgumentException("PSBT input missing WITNESS_UTXO")
@@ -283,11 +287,25 @@ object Psbt {
         require(totalIn >= totalOut) { "Invalid PSBT: outputs ($totalOut) exceed inputs ($totalIn)" }
 
         val knownSelfAddresses = mutableSetOf(vaultIdentity.receiveAddress0, vaultIdentity.changeAddress0)
-        // Check first 10 external & change addresses from account zpub for change detection
-        for (idx in 0 until 10) {
+        // Derive receive & change addresses from account zpub for self/change verification
+        for (idx in 0 until scanAddressLimit) {
             knownSelfAddresses.add(BitcoinSigner.deriveWatchOnlyAddress(vaultIdentity.accountZpub, 0, idx).first)
             knownSelfAddresses.add(BitcoinSigner.deriveWatchOnlyAddress(vaultIdentity.accountZpub, 1, idx).first)
         }
+        // Also verify any explicitly declared BIP32_DERIVATION path matching our fingerprint
+        fun addIfDerivedFromVault(origin: Bip32Origin) {
+            if (origin.masterFingerprint.toHex().equals(vaultIdentity.masterFingerprintHex, ignoreCase = true) &&
+                origin.path.size == 5
+            ) {
+                val chain = origin.path[3].toInt()
+                val idx = origin.path[4].toInt()
+                if ((chain == 0 || chain == 1) && idx >= 0) {
+                    knownSelfAddresses.add(BitcoinSigner.deriveWatchOnlyAddress(vaultIdentity.accountZpub, chain, idx).first)
+                }
+            }
+        }
+        doc.inputMaps.forEach { map -> map.bip32Derivations.values.forEach(::addIfDerivedFromVault) }
+        doc.outputMaps.forEach { map -> map.bip32Derivations.values.forEach(::addIfDerivedFromVault) }
 
         val inspectedOutputs = doc.unsignedTx.outputs.map { outp ->
             val addr = BitcoinAddress.scriptPubKeyToAddress(outp.scriptPubKey)
@@ -335,7 +353,7 @@ object Psbt {
                 "Unsupported sighash type $sighashType (only SIGHASH_ALL permitted)"
             }
 
-            // Determine derivation path from BIP32 metadata, or match against our first 10 receive/change indices
+            // Determine derivation path from BIP32 metadata, or match against first 50 receive/change indices
             var matchedChain: Int? = null
             var matchedIndex: Int? = null
 
@@ -348,7 +366,7 @@ object Psbt {
                 matchedIndex = matchingOrigin.path[4].toInt()
             } else {
                 outer@ for (chain in 0..1) {
-                    for (addrIdx in 0 until 10) {
+                    for (addrIdx in 0 until 50) {
                         val (_, pub) = BitcoinSigner.deriveWatchOnlyAddress(identity.accountZpub, chain, addrIdx)
                         if (BitcoinAddress.p2wpkhScriptPubKeyFromPubKey(pub).contentEquals(utxoScript)) {
                             matchedChain = chain

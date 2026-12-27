@@ -31,6 +31,38 @@ object BitcoinTxBuilder {
         return ceil(10.5 + inputCount * 68.0 + outputsVBytes).toInt()
     }
 
+    /**
+     * Calculates the exact maximum satoshis sendable (full UTXO sweep, no change output)
+     * after deducting real SegWit miner fee and optional on-chain app service fee.
+     */
+    fun estimateMaxSendableSats(
+        utxos: List<BitcoinUtxo>,
+        recipientAddress: String?,
+        feeRateSatPerVByte: Long,
+        btcUsdPrice: Double,
+        treasuryAddress: String?
+    ): Long {
+        if (utxos.isEmpty()) return 0L
+        val safeRate = feeRateSatPerVByte.coerceAtLeast(1L)
+        val recipientType = recipientAddress?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            runCatching { BitcoinAddress.parseMainnetAddress(it).scriptType }.getOrNull()
+        } ?: BitcoinAddress.ScriptType.P2WPKH
+
+        val svcQuote = FeePolicy.calculateBitcoinServiceFee(btcUsdPrice, treasuryAddress)
+        val outputTypes = mutableListOf(recipientType)
+        var serviceSats = 0L
+        if (svcQuote.appliedOnChain && !svcQuote.treasuryAddress.isNullOrBlank()) {
+            outputTypes.add(BitcoinAddress.parseMainnetAddress(svcQuote.treasuryAddress).scriptType)
+            serviceSats = svcQuote.onChainSats
+        }
+
+        val totalUtxoSats = utxos.sumOf { it.valueSats }
+        val vBytes = estimateVBytes(utxos.size, outputTypes)
+        val minerFee = vBytes * safeRate
+        val maxSats = totalUtxoSats - minerFee - serviceSats
+        return if (maxSats >= recipientType.dustLimitSats) maxSats else 0L
+    }
+
     fun buildTransaction(
         utxos: List<BitcoinUtxo>,
         accountIdentity: BitcoinAccountIdentity,

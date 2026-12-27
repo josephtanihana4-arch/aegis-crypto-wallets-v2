@@ -24,13 +24,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +70,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.aegis.hotwallet.data.ActiveWalletMode
 import com.aegis.hotwallet.data.HotWalletSettings
+import com.aegis.hotwallet.data.SavedAddress
+import com.aegis.wallet.core.airgap.PaymentUriParser
 import com.aegis.wallet.core.bitcoin.BitcoinAddress
 import com.aegis.wallet.core.crypto.Bip39
 import com.aegis.wallet.core.fee.FeePolicy
@@ -82,10 +87,10 @@ import com.aegis.wallet.ui.qr.OfflineQrScannerSheet
 import com.aegis.wallet.ui.qr.StaticQrImage
 import com.aegis.wallet.ui.theme.AegisColors
 import com.aegis.wallet.ui.theme.AegisWalletTheme
-import kotlin.math.roundToLong
+import java.util.Locale
 
-private enum class HotTab { PORTFOLIO, SEND, RECEIVE, SETTINGS }
-private enum class ScannerPurpose { PAIR_COLD, SCAN_RECIPIENT, SCAN_SIGNED_TX }
+private enum class HotTab { PORTFOLIO, SEND, ADDRESSES, RECEIVE, SETTINGS }
+private enum class ScannerPurpose { PAIR_COLD, SCAN_PAYMENT_QR, SCAN_ADD_ADDRESS, SCAN_SIGNED_TX }
 private enum class OnboardingMode { CHOOSE, CREATE_SHOW_SEED, IMPORT_SEED }
 
 @Composable
@@ -98,7 +103,7 @@ fun HotWalletApp(
 
     var activeTab by remember { mutableStateOf(HotTab.PORTFOLIO) }
     var activeScanner by remember { mutableStateOf<ScannerPurpose?>(null) }
-    var scannedRecipientCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    var scannedAddAddressCallback by remember { mutableStateOf<((PaymentUriParser.ParsedPaymentRequest) -> Unit)?>(null) }
     var showAddHotOnboarding by remember { mutableStateOf(false) }
 
     // File Export / Import via Android SAF
@@ -151,28 +156,45 @@ fun HotWalletApp(
             OfflineQrScannerSheet(
                 title = when (purpose) {
                     ScannerPurpose.PAIR_COLD -> "Pair Air-Gapped Cold Vault"
-                    ScannerPurpose.SCAN_RECIPIENT -> "Scan Recipient Address"
+                    ScannerPurpose.SCAN_PAYMENT_QR -> "Scan BTC / SOL Payment QR"
+                    ScannerPurpose.SCAN_ADD_ADDRESS -> "Scan BTC / SOL Address to Save"
                     ScannerPurpose.SCAN_SIGNED_TX -> "Scan Signed TX from Cold Vault"
                 },
                 subtitle = when (purpose) {
                     ScannerPurpose.PAIR_COLD -> "Point camera at the Watch-Only Pairing QR on Aegis Cold Vault"
-                    ScannerPurpose.SCAN_RECIPIENT -> "Scan a Bitcoin Mainnet (bc1/1/3) or Solana address QR"
+                    ScannerPurpose.SCAN_PAYMENT_QR -> "Supports plain BTC/SOL addresses, BIP-21 (bitcoin:), and Solana Pay (solana:) QRs"
+                    ScannerPurpose.SCAN_ADD_ADDRESS -> "Scan any real Bitcoin Mainnet or Solana Mainnet-Beta address QR"
                     ScannerPurpose.SCAN_SIGNED_TX -> "Point camera at the Signed QR displayed by Aegis Cold Vault"
                 },
                 onPayloadScanned = { payload ->
                     activeScanner = null
                     when (purpose) {
                         ScannerPurpose.PAIR_COLD -> viewModel.importColdPairing(payload)
-                        ScannerPurpose.SCAN_RECIPIENT -> {
-                            val cleaned = payload
-                                .removePrefix("bitcoin:").removePrefix("solana:")
-                                .substringBefore("?").trim()
-                            scannedRecipientCallback?.invoke(cleaned)
+                        ScannerPurpose.SCAN_PAYMENT_QR -> {
+                            runCatching { PaymentUriParser.parse(payload) }.onSuccess { parsed ->
+                                val asset = if (parsed.asset == PaymentUriParser.DetectedAsset.BTC) CryptoAsset.BTC else CryptoAsset.SOL
+                                viewModel.updateSendDraft(
+                                    asset = asset,
+                                    recipient = parsed.address,
+                                    amountText = parsed.amountDecimal ?: state.sendDraft.amountText,
+                                    contactLabel = parsed.label
+                                )
+                                activeTab = HotTab.SEND
+                            }.onFailure {
+                                Toast.makeText(context, it.message ?: "Invalid BTC/SOL QR", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        ScannerPurpose.SCAN_ADD_ADDRESS -> {
+                            runCatching { PaymentUriParser.parse(payload) }.onSuccess { parsed ->
+                                scannedAddAddressCallback?.invoke(parsed)
+                            }.onFailure {
+                                Toast.makeText(context, it.message ?: "Invalid BTC/SOL address QR", Toast.LENGTH_LONG).show()
+                            }
                         }
                         ScannerPurpose.SCAN_SIGNED_TX -> viewModel.processSignedFromColdVault(payload, null)
                     }
                 },
-                onImportFileClick = if (purpose != ScannerPurpose.SCAN_RECIPIENT) {
+                onImportFileClick = if (purpose == ScannerPurpose.PAIR_COLD || purpose == ScannerPurpose.SCAN_SIGNED_TX) {
                     {
                         activeScanner = null
                         fileImportMode = purpose
@@ -228,14 +250,20 @@ fun HotWalletApp(
                     NavigationBarItem(
                         selected = activeTab == HotTab.PORTFOLIO,
                         onClick = { activeTab = HotTab.PORTFOLIO },
-                        icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = "Portfolio") },
-                        label = { Text("Portfolio") }
+                        icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = "Home") },
+                        label = { Text("Home") }
                     )
                     NavigationBarItem(
                         selected = activeTab == HotTab.SEND,
                         onClick = { activeTab = HotTab.SEND },
-                        icon = { Icon(Icons.Default.Send, contentDescription = "Send") },
+                        icon = { Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send") },
                         label = { Text("Send") }
+                    )
+                    NavigationBarItem(
+                        selected = activeTab == HotTab.ADDRESSES,
+                        onClick = { activeTab = HotTab.ADDRESSES },
+                        icon = { Icon(Icons.Default.Contacts, contentDescription = "Addresses") },
+                        label = { Text("Addresses") }
                     )
                     NavigationBarItem(
                         selected = activeTab == HotTab.RECEIVE,
@@ -246,7 +274,7 @@ fun HotWalletApp(
                     NavigationBarItem(
                         selected = activeTab == HotTab.SETTINGS,
                         onClick = { activeTab = HotTab.SETTINGS },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = "Cold & Settings") },
+                        icon = { Icon(Icons.Default.Settings, contentDescription = "Vault") },
                         label = { Text("Vault") }
                     )
                 }
@@ -260,7 +288,7 @@ fun HotWalletApp(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Header with Active Signer / Watch-Only Mode Pill + Refresh
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -284,16 +312,20 @@ fun HotWalletApp(
                             StatusPill(text = "MAINNET", color = AegisColors.SuccessGreen)
                         }
                     }
-                    IconButton(onClick = { viewModel.refreshPortfolio() }) {
-                        if (state.isRefreshing) {
-                            CircularProgressIndicator(modifier = Modifier.padding(4.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh Mainnet", tint = AegisColors.TextPrimary)
+                    Row {
+                        IconButton(onClick = { activeScanner = ScannerPurpose.SCAN_PAYMENT_QR }) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan & Pay", tint = AegisColors.SolanaMint)
+                        }
+                        IconButton(onClick = { viewModel.refreshPortfolio() }) {
+                            if (state.isRefreshing) {
+                                CircularProgressIndicator(modifier = Modifier.padding(4.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Refresh, contentDescription = "Refresh Mainnet", tint = AegisColors.TextPrimary)
+                            }
                         }
                     }
                 }
 
-                // Switcher if both Hot Wallet & Cold Watch-Only exist
                 if (state.hotAccount != null && state.pairedColdVault != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -316,7 +348,6 @@ fun HotWalletApp(
                     }
                 }
 
-                // Status & Error Banners
                 state.statusBanner?.let { msg ->
                     SectionCard(
                         borderColor = AegisColors.SuccessGreen,
@@ -349,22 +380,56 @@ fun HotWalletApp(
                 when (activeTab) {
                     HotTab.PORTFOLIO -> PortfolioTab(
                         state = state,
-                        onSendBtc = { activeTab = HotTab.SEND },
+                        onSendAsset = { asset ->
+                            viewModel.updateSendDraft(asset = asset)
+                            activeTab = HotTab.SEND
+                        },
                         onReceive = { activeTab = HotTab.RECEIVE },
+                        onOpenAddresses = { activeTab = HotTab.ADDRESSES },
                         onCopy = { label, text -> copyToClipboard(context, label, text) }
                     )
                     HotTab.SEND -> SendTab(
                         state = state,
-                        onScanRecipient = { cb ->
-                            scannedRecipientCallback = cb
-                            activeScanner = ScannerPurpose.SCAN_RECIPIENT
-                        },
+                        viewModel = viewModel,
+                        onScanPaymentQr = { activeScanner = ScannerPurpose.SCAN_PAYMENT_QR },
+                        onOpenAddresses = { activeTab = HotTab.ADDRESSES },
                         onSendBtc = { to, amt, rate, pin -> viewModel.sendBitcoin(to, amt, rate, pin) },
                         onSendSol = { to, amt, pin -> viewModel.sendSolana(to, amt, pin) },
                         onCopyTxId = { txid -> copyToClipboard(context, "Transaction ID", txid) }
                     )
+                    HotTab.ADDRESSES -> AddressesTab(
+                        state = state,
+                        onAddSavedAddress = { label, asset, addr, note -> viewModel.addSavedAddress(label, asset, addr, note) },
+                        onDeleteSavedAddress = { id -> viewModel.deleteSavedAddress(id) },
+                        onCheckBalance = { entry -> viewModel.checkSavedAddressLiveBalance(entry) },
+                        onSendToSaved = { entry ->
+                            val asset = if (entry.asset == "BTC") CryptoAsset.BTC else CryptoAsset.SOL
+                            viewModel.updateSendDraft(
+                                asset = asset,
+                                recipient = entry.address,
+                                amountText = "",
+                                contactLabel = entry.label
+                            )
+                            activeTab = HotTab.SEND
+                        },
+                        onScanForNewAddress = { cb ->
+                            scannedAddAddressCallback = cb
+                            activeScanner = ScannerPurpose.SCAN_ADD_ADDRESS
+                        },
+                        onAddNextBtcAddress = { viewModel.addNextBitcoinReceiveAddress() },
+                        onSelectBtcReceive = { idx ->
+                            viewModel.selectActiveBtcReceiveIndex(idx)
+                            activeTab = HotTab.RECEIVE
+                        },
+                        onAddNextHotSolAccount = { pin, label -> viewModel.addNextHotSolanaAccount(pin, label) },
+                        onSelectSolAccount = { idx -> viewModel.selectActiveSolanaAccount(idx) },
+                        onCopy = { label, text -> copyToClipboard(context, label, text) }
+                    )
                     HotTab.RECEIVE -> ReceiveTab(
                         state = state,
+                        onSelectBtcIndex = { viewModel.selectActiveBtcReceiveIndex(it) },
+                        onAddNextBtcAddress = { viewModel.addNextBitcoinReceiveAddress() },
+                        onSelectSolAccount = { viewModel.selectActiveSolanaAccount(it) },
                         onCopy = { label, text -> copyToClipboard(context, label, text) }
                     )
                     HotTab.SETTINGS -> VaultSettingsTab(
@@ -406,7 +471,7 @@ private fun ModeChip(
             .background(if (selected) accent.copy(alpha = 0.22f) else AegisColors.CardDark)
             .border(1.dp, if (selected) accent else AegisColors.BorderSubtle, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 12.dp),
+            .padding(vertical = 10.dp, horizontal = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -415,6 +480,988 @@ private fun ModeChip(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold
         )
+    }
+}
+
+@Composable
+private fun PortfolioTab(
+    state: HotWalletUiState,
+    onSendAsset: (CryptoAsset) -> Unit,
+    onReceive: () -> Unit,
+    onOpenAddresses: () -> Unit,
+    onCopy: (String, String) -> Unit
+) {
+    SectionCard(borderColor = AegisColors.BorderSubtle) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = if (state.activeMode == ActiveWalletMode.HOT_SIGNER) "Hot Wallet Total Value" else "Cold Vault Watch-Only Balance",
+                style = MaterialTheme.typography.labelLarge,
+                color = AegisColors.TextSecondary
+            )
+            Text(
+                text = Formatters.formatUsd(state.totalUsdValue),
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.ExtraBold,
+                color = AegisColors.TextPrimary
+            )
+            val priceInfo = state.prices?.let {
+                "BTC ${Formatters.formatUsd(it.btcUsd)} • SOL ${Formatters.formatUsd(it.solUsd)} (${it.source})"
+            } ?: "Fetching live BTC & SOL Mainnet prices..."
+            Text(text = priceInfo, style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+            Text(
+                text = "App Service Fee: \$0.0001 USD (0.01¢) + real network fee • BTC 294-sat dust protected",
+                style = MaterialTheme.typography.labelSmall,
+                color = AegisColors.SolanaMint
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onSendAsset(CryptoAsset.BTC) }, modifier = Modifier.weight(1f)) { Text("Send") }
+                OutlinedButton(onClick = onReceive, modifier = Modifier.weight(1f)) { Text("Receive") }
+                OutlinedButton(onClick = onOpenAddresses, modifier = Modifier.weight(1f)) { Text("Addresses") }
+            }
+        }
+    }
+
+    // Bitcoin Asset Card
+    SectionCard(borderColor = AegisColors.BitcoinOrange.copy(alpha = 0.45f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Bitcoin (BTC)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.BitcoinOrange)
+                StatusPill("${state.activeBtcReceiveCount} BIP-84 Addr", AegisColors.BitcoinOrange)
+            }
+            Text(
+                text = Formatters.formatBtc(state.btcTotalSats),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = AegisColors.TextPrimary,
+                fontFamily = FontFamily.Monospace
+            )
+            Text(
+                text = "${Formatters.formatUsd(state.btcUsdValue)} • ${state.btcTotalSats} sats (${state.btcUtxos.size} UTXOs)",
+                style = MaterialTheme.typography.bodySmall,
+                color = AegisColors.TextSecondary
+            )
+            if (state.btcUnconfirmedSats != 0L) {
+                Text(
+                    text = "Unconfirmed mempool delta: ${state.btcUnconfirmedSats} sats",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AegisColors.WarningAmber
+                )
+            }
+            HorizontalDivider(color = AegisColors.BorderSubtle)
+            KeyValueRow(
+                label = "Active Receive (0/${state.activeBtcReceiveIndex})",
+                value = Formatters.shortenAddress(state.activeBtcReceiveAddress),
+                monospace = true
+            )
+            KeyValueRow(
+                label = "Live Mempool Fees",
+                value = "Eco ${state.btcRecommendedFees.economyFee} • 1h ${state.btcRecommendedFees.hourFee} • Fast ${state.btcRecommendedFees.fastestFee} sat/vB"
+            )
+            OutlinedButton(onClick = { onSendAsset(CryptoAsset.BTC) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Send Bitcoin (BTC)")
+            }
+        }
+    }
+
+    // Solana Asset Card
+    SectionCard(borderColor = AegisColors.SolanaMint.copy(alpha = 0.45f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Solana (SOL)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaMint)
+                StatusPill("${state.activeSolanaAccounts.size} SOL Acct", AegisColors.SolanaMint)
+            }
+            Text(
+                text = Formatters.formatSol(state.solLamports),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = AegisColors.TextPrimary,
+                fontFamily = FontFamily.Monospace
+            )
+            Text(
+                text = "${Formatters.formatUsd(state.solUsdValue)} • ${state.solLamports} lamports",
+                style = MaterialTheme.typography.bodySmall,
+                color = AegisColors.TextSecondary
+            )
+            HorizontalDivider(color = AegisColors.BorderSubtle)
+            KeyValueRow(
+                label = state.activeSolAccount?.label ?: "SOL Account #0",
+                value = Formatters.shortenAddress(state.activeSolAddress.orEmpty()),
+                monospace = true
+            )
+            KeyValueRow(label = "Base Validator Fee", value = "5,000 lamports (~0.000005 SOL)")
+            OutlinedButton(onClick = { onSendAsset(CryptoAsset.SOL) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Send Solana (SOL)")
+            }
+        }
+    }
+
+    // Recent Activity
+    SectionCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Recent On-Chain Activity",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = AegisColors.TextPrimary
+            )
+            if (state.btcRecentTxs.isEmpty() && state.solRecentSigs.isEmpty()) {
+                Text(
+                    text = "No confirmed Mainnet transactions yet for these addresses. Deposit real BTC or SOL to your Receive address and tap Refresh.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AegisColors.TextSecondary
+                )
+            } else {
+                state.btcRecentTxs.take(6).forEach { tx ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onCopy("BTC TXID", tx.txid) }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "BTC ${if (tx.netSats >= 0) "Received" else "Sent"} (${if (tx.confirmed) "Confirmed" else "Mempool"})",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (tx.netSats >= 0) AegisColors.SuccessGreen else AegisColors.BitcoinOrange
+                            )
+                            Text(
+                                text = Formatters.shortenAddress(tx.txid, 10, 10),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AegisColors.TextMuted,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Text(
+                            text = "${if (tx.netSats >= 0) "+" else ""}${Formatters.formatBtc(tx.netSats)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = AegisColors.TextPrimary
+                        )
+                    }
+                    HorizontalDivider(color = AegisColors.BorderSubtle.copy(alpha = 0.5f))
+                }
+                state.solRecentSigs.take(6).forEach { sig ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onCopy("SOL Signature", sig.signature) }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "SOL ${if (sig.succeeded) sig.confirmationStatus else "Failed"} (slot ${sig.slot})",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (sig.succeeded) AegisColors.SolanaMint else AegisColors.DangerRed
+                            )
+                            Text(
+                                text = Formatters.shortenAddress(sig.signature, 10, 10),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AegisColors.TextMuted,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = AegisColors.TextMuted)
+                    }
+                    HorizontalDivider(color = AegisColors.BorderSubtle.copy(alpha = 0.5f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SendTab(
+    state: HotWalletUiState,
+    viewModel: HotWalletViewModel,
+    onScanPaymentQr: () -> Unit,
+    onOpenAddresses: () -> Unit,
+    onSendBtc: (String, String, Long, String?) -> Unit,
+    onSendSol: (String, String, String?) -> Unit,
+    onCopyTxId: (String) -> Unit
+) {
+    val selectedAsset = state.sendDraft.asset
+    val recipient = state.sendDraft.recipient
+    val amountText = state.sendDraft.amountText
+    var btcFeeRate by remember(state.btcRecommendedFees) { mutableLongStateOf(state.btcRecommendedFees.hourFee) }
+    var customFeeText by remember(state.btcRecommendedFees) { mutableStateOf(state.btcRecommendedFees.hourFee.toString()) }
+    var showAddressPicker by remember { mutableStateOf(false) }
+    var showConfirmReview by remember { mutableStateOf(false) }
+    var pinForHotSign by remember { mutableStateOf("") }
+
+    val matchingContacts = remember(state.savedAddresses, selectedAsset) {
+        state.savedAddresses.filter { it.asset == selectedAsset.name }
+    }
+    val matchedContact = remember(matchingContacts, recipient) {
+        matchingContacts.firstOrNull { it.address.equals(recipient.trim(), ignoreCase = selectedAsset == CryptoAsset.BTC) }
+    }
+
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ModeChip(
+            label = "Send Bitcoin (BTC)",
+            selected = selectedAsset == CryptoAsset.BTC,
+            accent = AegisColors.BitcoinOrange,
+            onClick = {
+                showConfirmReview = false
+                viewModel.updateSendDraft(asset = CryptoAsset.BTC, recipient = "", amountText = "", clearContactLabel = true)
+            },
+            modifier = Modifier.weight(1f)
+        )
+        ModeChip(
+            label = "Send Solana (SOL)",
+            selected = selectedAsset == CryptoAsset.SOL,
+            accent = AegisColors.SolanaMint,
+            onClick = {
+                showConfirmReview = false
+                viewModel.updateSendDraft(asset = CryptoAsset.SOL, recipient = "", amountText = "", clearContactLabel = true)
+            },
+            modifier = Modifier.weight(1f)
+        )
+    }
+
+    state.lastBroadcastTxId?.let { txId ->
+        SectionCard(borderColor = AegisColors.SuccessGreen) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Broadcasted to ${state.lastBroadcastAsset?.name} Mainnet", color = AegisColors.SuccessGreen, fontWeight = FontWeight.Bold)
+                Text(txId, color = AegisColors.TextPrimary, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                OutlinedButton(onClick = { onCopyTxId(txId) }) { Text("Copy TXID / Signature") }
+            }
+        }
+    }
+
+    // Source Solana account selector when multiple derived SOL accounts exist
+    if (selectedAsset == CryptoAsset.SOL && state.activeSolanaAccounts.size > 1) {
+        SectionCard(backgroundColor = AegisColors.CardElevated) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Send From Solana Account", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = AegisColors.SolanaMint)
+                state.activeSolanaAccounts.forEach { acct ->
+                    val bal = state.solanaBalancesByAddress[acct.address] ?: if (acct.address == state.activeSolAddress) state.solLamports else 0L
+                    val isSelected = acct.accountIndex == state.activeSolanaAccountIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSelected) AegisColors.SolanaMint.copy(alpha = 0.16f) else AegisColors.CardDark)
+                            .border(1.dp, if (isSelected) AegisColors.SolanaMint else AegisColors.BorderSubtle, RoundedCornerShape(10.dp))
+                            .clickable { viewModel.selectActiveSolanaAccount(acct.accountIndex) }
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(acct.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                            Text(Formatters.shortenAddress(acct.address), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextSecondary)
+                        }
+                        Text(Formatters.formatSol(bal), style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, color = AegisColors.SolanaMint)
+                    }
+                }
+            }
+        }
+    }
+
+    SectionCard {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (selectedAsset == CryptoAsset.BTC) "Bitcoin Mainnet Transfer" else "Solana Mainnet-Beta Transfer",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = AegisColors.TextPrimary
+                )
+                Text(
+                    text = if (selectedAsset == CryptoAsset.BTC) "Avail: ${Formatters.formatBtc(state.btcTotalSats)}" else "Avail: ${Formatters.formatSol(state.solLamports)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AegisColors.TextSecondary,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+
+            // Recipient row with Scan QR + Pick Saved Contact
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = recipient,
+                    onValueChange = {
+                        showConfirmReview = false
+                        viewModel.updateSendDraft(recipient = it.trim(), clearContactLabel = true)
+                    },
+                    label = { Text(if (selectedAsset == CryptoAsset.BTC) "Recipient BTC Address (bc1/1/3)" else "Recipient SOL Address") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onScanPaymentQr) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Payment QR", tint = MaterialTheme.colorScheme.primary)
+                }
+                IconButton(onClick = { showAddressPicker = !showAddressPicker }) {
+                    Icon(Icons.Default.Contacts, contentDescription = "Pick Saved Address", tint = AegisColors.SolanaMint)
+                }
+            }
+
+            // Inline Address Book Picker
+            if (showAddressPicker) {
+                SectionCard(backgroundColor = AegisColors.CardElevated, borderColor = AegisColors.SolanaMint.copy(alpha = 0.5f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Saved ${selectedAsset.name} Addresses", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                            OutlinedButton(onClick = { showAddressPicker = false; onOpenAddresses() }) { Text("+ Add") }
+                        }
+                        if (matchingContacts.isEmpty()) {
+                            Text("No saved ${selectedAsset.name} contacts yet. Tap + Add to save one.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        } else {
+                            matchingContacts.forEach { contact ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(AegisColors.CardDark)
+                                        .clickable {
+                                            viewModel.updateSendDraft(recipient = contact.address, contactLabel = contact.label)
+                                            showAddressPicker = false
+                                            showConfirmReview = false
+                                        }
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(contact.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                                        Text(Formatters.shortenAddress(contact.address, 10, 10), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextSecondary)
+                                    }
+                                    Text("Select", color = AegisColors.SolanaMint, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Strict Mainnet address validation badge
+            val isAddressValid = if (recipient.isBlank()) {
+                false
+            } else if (selectedAsset == CryptoAsset.BTC) {
+                val res = runCatching {
+                    val parsed = BitcoinAddress.parseMainnetAddress(recipient)
+                    true to "Valid Bitcoin Mainnet ${parsed.scriptType.name}${matchedContact?.let { " • Saved: ${it.label}" } ?: ""}"
+                }.getOrElse { false to (it.message ?: "Invalid Bitcoin Mainnet address") }
+                Text(res.second, style = MaterialTheme.typography.labelSmall, color = if (res.first) AegisColors.SuccessGreen else AegisColors.DangerRed)
+                res.first
+            } else {
+                val ok = SolanaKeypair.isValidSolanaAddress(recipient)
+                Text(
+                    text = if (ok) "Valid Solana Mainnet-Beta Ed25519${matchedContact?.let { " • Saved: ${it.label}" } ?: ""}" else "Invalid Solana Base58 public key",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (ok) AegisColors.SuccessGreen else AegisColors.DangerRed
+                )
+                ok
+            }
+
+            // Amount input + Live USD preview
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = {
+                    showConfirmReview = false
+                    viewModel.updateSendDraft(amountText = it)
+                },
+                label = { Text("Amount (${selectedAsset.name})") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            val parsedAmount = amountText.trim().toDoubleOrNull() ?: 0.0
+            val btcPrice = state.prices?.btcUsd ?: 90_000.0
+            val solPrice = state.prices?.solUsd ?: 180.0
+            if (parsedAmount > 0.0) {
+                val estUsd = parsedAmount * if (selectedAsset == CryptoAsset.BTC) btcPrice else solPrice
+                Text(
+                    text = "≈ ${Formatters.formatUsd(estUsd)} USD at live spot rate",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AegisColors.SolanaMint
+                )
+            }
+
+            // Real 25% / 50% / MAX Sweep buttons
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("25%" to 0.25, "50%" to 0.50, "MAX" to 1.0).forEach { (label, ratio) ->
+                    OutlinedButton(
+                        onClick = {
+                            showConfirmReview = false
+                            if (selectedAsset == CryptoAsset.BTC) {
+                                val maxSats = viewModel.estimateMaxSendBtcSats(recipient, btcFeeRate)
+                                val target = (maxSats * ratio).toLong()
+                                if (target > 0L) {
+                                    viewModel.updateSendDraft(amountText = String.format(Locale.US, "%.8f", target / 1e8))
+                                }
+                            } else {
+                                val maxLamports = viewModel.estimateMaxSendSolLamports()
+                                val target = (maxLamports * ratio).toLong()
+                                if (target > 0L) {
+                                    viewModel.updateSendDraft(amountText = String.format(Locale.US, "%.6f", target / 1e9))
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(label, style = MaterialTheme.typography.labelMedium) }
+                }
+            }
+
+            if (selectedAsset == CryptoAsset.BTC) {
+                Text("Bitcoin Mainnet Miner Fee Rate (sat/vB)", style = MaterialTheme.typography.labelMedium, color = AegisColors.TextSecondary)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "Min" to state.btcRecommendedFees.minimumFee,
+                        "Eco" to state.btcRecommendedFees.economyFee,
+                        "1h" to state.btcRecommendedFees.hourFee,
+                        "Fast" to state.btcRecommendedFees.fastestFee
+                    ).forEach { (label, rate) ->
+                        OutlinedButton(
+                            onClick = { btcFeeRate = rate; customFeeText = rate.toString(); showConfirmReview = false },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = if (btcFeeRate == rate) AegisColors.BitcoinOrange else AegisColors.TextSecondary
+                            )
+                        ) { Text("$label\n$rate", style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+                OutlinedTextField(
+                    value = customFeeText,
+                    onValueChange = {
+                        customFeeText = it.filter { ch -> ch.isDigit() }
+                        customFeeText.toLongOrNull()?.let { r -> if (r >= 1L) btcFeeRate = r }
+                        showConfirmReview = false
+                    },
+                    label = { Text("Custom Miner Fee (sat/vB, min 1)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Live Fee Breakdown
+            SectionCard(backgroundColor = AegisColors.CardElevated) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Live Mainnet Fee Breakdown", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                    if (selectedAsset == CryptoAsset.BTC) {
+                        val estVBytes = 141
+                        val estMinerSats = estVBytes * btcFeeRate
+                        val estMinerUsd = (estMinerSats / 1e8) * btcPrice
+                        val svcQuote = FeePolicy.calculateBitcoinServiceFee(
+                            btcUsdPrice = btcPrice,
+                            treasuryAddress = state.settings.btcTreasuryAddress.takeIf { it.isNotBlank() }
+                        )
+                        KeyValueRow("Est. Network Miner Fee", "~$estMinerSats sats (${Formatters.formatUsd(estMinerUsd)}) @ $btcFeeRate sat/vB")
+                        KeyValueRow("App Service Fee Target", "\$0.0001 USD (0.01 cent USD)", valueColor = AegisColors.SolanaMint)
+                        Text(svcQuote.explanation, style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
+                    } else {
+                        val netFeeUsd = (SolanaKeypair.BASE_NETWORK_FEE_LAMPORTS / 1e9) * solPrice
+                        val svcQuote = FeePolicy.calculateSolanaServiceFee(
+                            solUsdPrice = solPrice,
+                            treasuryAddress = state.settings.solTreasuryAddress.takeIf { it.isNotBlank() }
+                        )
+                        KeyValueRow("Validator Network Fee", "5,000 lamports (${Formatters.formatUsd(netFeeUsd)})")
+                        KeyValueRow("App Service Fee Target", "\$0.0001 USD (~${svcQuote.calculatedLamports} lamports)", valueColor = AegisColors.SolanaMint)
+                        Text(svcQuote.explanation, style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
+                    }
+                }
+            }
+
+            if (!showConfirmReview) {
+                Button(
+                    onClick = { showConfirmReview = true },
+                    enabled = !state.isSending && isAddressValid && parsedAmount > 0.0,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Review ${selectedAsset.name} Mainnet Transaction")
+                }
+            } else {
+                // Explicit Final Confirmation Box before signing & broadcasting real Mainnet funds
+                SectionCard(borderColor = AegisColors.WarningAmber, backgroundColor = AegisColors.WarningAmber.copy(alpha = 0.08f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusPill("CONFIRM REAL MAINNET SEND", AegisColors.WarningAmber)
+                        if (matchedContact != null || !state.sendDraft.contactLabel.isNullOrBlank()) {
+                            KeyValueRow("Recipient Name", matchedContact?.label ?: state.sendDraft.contactLabel.orEmpty())
+                        }
+                        KeyValueRow("Destination", Formatters.shortenAddress(recipient, 10, 10), monospace = true)
+                        KeyValueRow("Amount", "$amountText ${selectedAsset.name} (${Formatters.formatUsd(parsedAmount * if (selectedAsset == CryptoAsset.BTC) btcPrice else solPrice)})")
+                        KeyValueRow(
+                            "Execution Mode",
+                            if (state.activeMode == ActiveWalletMode.HOT_SIGNER) "Hot Sign & Broadcast Now" else "Build Unsigned QR/File for Cold Vault"
+                        )
+
+                        if (state.activeMode == ActiveWalletMode.HOT_SIGNER) {
+                            OutlinedTextField(
+                                value = pinForHotSign,
+                                onValueChange = { if (it.length <= 24) pinForHotSign = it },
+                                label = { Text("Enter Hot Wallet PIN to Sign & Broadcast") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { showConfirmReview = false; pinForHotSign = "" },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Edit") }
+                            Button(
+                                onClick = {
+                                    val pinArg = if (state.activeMode == ActiveWalletMode.HOT_SIGNER) pinForHotSign else null
+                                    if (selectedAsset == CryptoAsset.BTC) {
+                                        onSendBtc(recipient, amountText, btcFeeRate, pinArg)
+                                    } else {
+                                        onSendSol(recipient, amountText, pinArg)
+                                    }
+                                    pinForHotSign = ""
+                                    showConfirmReview = false
+                                },
+                                enabled = !state.isSending &&
+                                    (state.activeMode == ActiveWalletMode.COLD_WATCH_ONLY || pinForHotSign.length >= 6),
+                                modifier = Modifier.weight(1.6f)
+                            ) {
+                                Text(
+                                    if (state.activeMode == ActiveWalletMode.HOT_SIGNER) "Confirm & Send" else "Create Unsigned TX"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddressesTab(
+    state: HotWalletUiState,
+    onAddSavedAddress: (String, CryptoAsset, String, String) -> Unit,
+    onDeleteSavedAddress: (String) -> Unit,
+    onCheckBalance: (SavedAddress) -> Unit,
+    onSendToSaved: (SavedAddress) -> Unit,
+    onScanForNewAddress: ((PaymentUriParser.ParsedPaymentRequest) -> Unit) -> Unit,
+    onAddNextBtcAddress: () -> Unit,
+    onSelectBtcReceive: (Int) -> Unit,
+    onAddNextHotSolAccount: (String, String) -> Unit,
+    onSelectSolAccount: (Int) -> Unit,
+    onCopy: (String, String) -> Unit
+) {
+    var addAsset by remember { mutableStateOf(CryptoAsset.BTC) }
+    var newLabel by remember { mutableStateOf("") }
+    var newAddress by remember { mutableStateOf("") }
+    var newNote by remember { mutableStateOf("") }
+    var filterAsset by remember { mutableStateOf<String>("ALL") }
+    var showAddSolAccountBox by remember { mutableStateOf(false) }
+    var solAccountLabel by remember { mutableStateOf("") }
+    var solAccountPin by remember { mutableStateOf("") }
+
+    // 1. Add BTC or SOL Address to Saved Address Book (Contacts / External Watch Addresses)
+    SectionCard(borderColor = AegisColors.SolanaMint.copy(alpha = 0.55f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Add BTC / SOL Address", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                OutlinedButton(
+                    onClick = {
+                        onScanForNewAddress { parsed ->
+                            addAsset = if (parsed.asset == PaymentUriParser.DetectedAsset.BTC) CryptoAsset.BTC else CryptoAsset.SOL
+                            newAddress = parsed.address
+                            if (!parsed.label.isNullOrBlank() && newLabel.isBlank()) {
+                                newLabel = parsed.label!!
+                            }
+                        }
+                    }
+                ) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Scan QR")
+                }
+            }
+            Text(
+                text = "Save any real Bitcoin Mainnet (bc1q/bc1p/1/3) or Solana Mainnet-Beta address to send crypto in 1 tap or check its live on-chain balance.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AegisColors.TextSecondary
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ModeChip(
+                    label = "Bitcoin (BTC)",
+                    selected = addAsset == CryptoAsset.BTC,
+                    accent = AegisColors.BitcoinOrange,
+                    onClick = { addAsset = CryptoAsset.BTC },
+                    modifier = Modifier.weight(1f)
+                )
+                ModeChip(
+                    label = "Solana (SOL)",
+                    selected = addAsset == CryptoAsset.SOL,
+                    accent = AegisColors.SolanaMint,
+                    onClick = { addAsset = CryptoAsset.SOL },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            OutlinedTextField(
+                value = newLabel,
+                onValueChange = { newLabel = it },
+                label = { Text("Name / Label (e.g. Alice BTC, Exchange SOL)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = newAddress,
+                onValueChange = { newAddress = it.trim() },
+                label = { Text(if (addAsset == CryptoAsset.BTC) "Bitcoin Mainnet Address (bc1q/bc1p/1/3)" else "Solana Mainnet-Beta Address") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (newAddress.isNotBlank()) {
+                val valid = if (addAsset == CryptoAsset.BTC) {
+                    BitcoinAddress.isValidMainnetAddress(newAddress)
+                } else {
+                    SolanaKeypair.isValidSolanaAddress(newAddress)
+                }
+                Text(
+                    text = if (valid) "Valid ${addAsset.name} Mainnet address" else "Invalid ${addAsset.name} Mainnet address",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (valid) AegisColors.SuccessGreen else AegisColors.DangerRed
+                )
+            }
+            OutlinedTextField(
+                value = newNote,
+                onValueChange = { newNote = it },
+                label = { Text("Optional Note") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = {
+                    onAddSavedAddress(newLabel, addAsset, newAddress, newNote)
+                    newLabel = ""
+                    newAddress = ""
+                    newNote = ""
+                },
+                enabled = newLabel.isNotBlank() && newAddress.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Save ${addAsset.name} Address")
+            }
+        }
+    }
+
+    // 2. Saved Address Book List
+    SectionCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Saved Address Book (${state.savedAddresses.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("ALL", "BTC", "SOL").forEach { f ->
+                        OutlinedButton(
+                            onClick = { filterAsset = f },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = if (filterAsset == f) AegisColors.SolanaMint else AegisColors.TextSecondary
+                            )
+                        ) { Text(f, style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+            }
+
+            val filtered = state.savedAddresses.filter { filterAsset == "ALL" || it.asset == filterAsset }
+            if (filtered.isEmpty()) {
+                Text("No saved addresses yet. Add a BTC or SOL Mainnet address above.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+            } else {
+                filtered.forEach { entry ->
+                    val accent = if (entry.asset == "BTC") AegisColors.BitcoinOrange else AegisColors.SolanaMint
+                    val liveBal = state.savedAddressLiveBalances[entry.id]
+                    val isChecking = state.checkingBalanceId == entry.id
+                    SectionCard(backgroundColor = AegisColors.CardElevated, borderColor = accent.copy(alpha = 0.45f)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    StatusPill(entry.asset, accent)
+                                    Text(entry.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                                }
+                                IconButton(onClick = { onDeleteSavedAddress(entry.id) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = AegisColors.DangerRed)
+                                }
+                            }
+                            Text(
+                                text = entry.address,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = AegisColors.TextSecondary
+                            )
+                            if (entry.note.isNotBlank()) {
+                                Text(entry.note, style = MaterialTheme.typography.labelSmall, color = AegisColors.TextMuted)
+                            }
+                            if (liveBal != null) {
+                                Text("Live Mainnet Balance: $liveBal", style = MaterialTheme.typography.labelMedium, color = AegisColors.SuccessGreen, fontFamily = FontFamily.Monospace)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Button(onClick = { onSendToSaved(entry) }, modifier = Modifier.weight(1f)) {
+                                    Text("Send ${entry.asset}")
+                                }
+                                OutlinedButton(
+                                    onClick = { onCheckBalance(entry) },
+                                    enabled = !isChecking,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (isChecking) "Checking..." else "Live Balance")
+                                }
+                                IconButton(onClick = { onCopy(entry.label, entry.address) }) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = AegisColors.TextPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. My Own Derived HD Wallet Addresses (Add More Real BTC BIP-84 & SOL SLIP-0010 Addresses)
+    SectionCard(borderColor = AegisColors.BitcoinOrange.copy(alpha = 0.5f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("My Derived BTC Addresses", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.BitcoinOrange)
+                Button(onClick = onAddNextBtcAddress) { Text("+ Add BTC Addr") }
+            }
+            Text(
+                text = "Real BIP-84 Native SegWit addresses derived from your account zpub. All added addresses are automatically scanned for real UTXOs and spendable in Send.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AegisColors.TextSecondary
+            )
+            state.derivedBtcReceiveAddresses.forEach { item ->
+                val addrSats = state.btcUtxos.filter { it.address == item.address }.sumOf { it.valueSats }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AegisColors.CardElevated)
+                        .clickable { onSelectBtcReceive(item.index) }
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${item.path}  •  ${Formatters.formatBtc(addrSats)}", style = MaterialTheme.typography.labelSmall, color = AegisColors.BitcoinOrange, fontWeight = FontWeight.Bold)
+                        Text(Formatters.shortenAddress(item.address, 12, 10), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
+                    }
+                    IconButton(onClick = { onCopy("BTC ${item.path}", item.address) }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = AegisColors.TextSecondary)
+                    }
+                }
+            }
+        }
+    }
+
+    SectionCard(borderColor = AegisColors.SolanaMint.copy(alpha = 0.5f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("My Derived SOL Accounts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaMint)
+                if (state.activeMode == ActiveWalletMode.HOT_SIGNER) {
+                    Button(onClick = { showAddSolAccountBox = !showAddSolAccountBox }) { Text("+ Add SOL Acct") }
+                }
+            }
+            if (state.activeMode == ActiveWalletMode.COLD_WATCH_ONLY) {
+                Text(
+                    text = "To add more Cold Vault Solana accounts, add them offline in Aegis Cold Vault → Pair / Keys, then re-scan the Pairing QR here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AegisColors.ColdCyan
+                )
+            }
+            if (showAddSolAccountBox && state.activeMode == ActiveWalletMode.HOT_SIGNER) {
+                SectionCard(backgroundColor = AegisColors.CardElevated) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Derive Next SLIP-0010 Ed25519 Account", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                        OutlinedTextField(
+                            value = solAccountLabel,
+                            onValueChange = { solAccountLabel = it },
+                            label = { Text("Account Label (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = solAccountPin,
+                            onValueChange = { if (it.length <= 24) solAccountPin = it },
+                            label = { Text("Enter Hot Wallet PIN to Derive") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                onAddNextHotSolAccount(solAccountPin, solAccountLabel)
+                                solAccountPin = ""
+                                solAccountLabel = ""
+                                showAddSolAccountBox = false
+                            },
+                            enabled = solAccountPin.length >= 6,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Derive & Add Solana Address") }
+                    }
+                }
+            }
+            state.activeSolanaAccounts.forEach { acct ->
+                val bal = state.solanaBalancesByAddress[acct.address] ?: if (acct.address == state.activeSolAddress) state.solLamports else 0L
+                val isSelected = acct.accountIndex == state.activeSolanaAccountIndex
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSelected) AegisColors.SolanaMint.copy(alpha = 0.14f) else AegisColors.CardElevated)
+                        .border(1.dp, if (isSelected) AegisColors.SolanaMint else AegisColors.BorderSubtle, RoundedCornerShape(10.dp))
+                        .clickable { onSelectSolAccount(acct.accountIndex) }
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${acct.label} (m/44'/501'/${acct.accountIndex}'/0') • ${Formatters.formatSol(bal)}", style = MaterialTheme.typography.labelSmall, color = AegisColors.SolanaMint, fontWeight = FontWeight.Bold)
+                        Text(Formatters.shortenAddress(acct.address, 12, 10), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
+                    }
+                    IconButton(onClick = { onCopy(acct.label, acct.address) }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = AegisColors.TextSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReceiveTab(
+    state: HotWalletUiState,
+    onSelectBtcIndex: (Int) -> Unit,
+    onAddNextBtcAddress: () -> Unit,
+    onSelectSolAccount: (Int) -> Unit,
+    onCopy: (String, String) -> Unit
+) {
+    var selectedAsset by remember { mutableStateOf(CryptoAsset.BTC) }
+    val address = if (selectedAsset == CryptoAsset.BTC) {
+        state.activeBtcReceiveAddress
+    } else {
+        state.activeSolAddress.orEmpty()
+    }
+
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ModeChip(
+            label = "Receive BTC",
+            selected = selectedAsset == CryptoAsset.BTC,
+            accent = AegisColors.BitcoinOrange,
+            onClick = { selectedAsset = CryptoAsset.BTC },
+            modifier = Modifier.weight(1f)
+        )
+        ModeChip(
+            label = "Receive SOL",
+            selected = selectedAsset == CryptoAsset.SOL,
+            accent = AegisColors.SolanaMint,
+            onClick = { selectedAsset = CryptoAsset.SOL },
+            modifier = Modifier.weight(1f)
+        )
+    }
+
+    SectionCard {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = if (selectedAsset == CryptoAsset.BTC)
+                    "Bitcoin Mainnet (Index #${state.activeBtcReceiveIndex})"
+                else
+                    "${state.activeSolAccount?.label ?: "Solana Mainnet-Beta"}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = AegisColors.TextPrimary
+            )
+            if (address.isNotBlank()) {
+                StaticQrImage(content = address)
+                Text(
+                    text = address,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = AegisColors.TextPrimary
+                )
+                Button(
+                    onClick = { onCopy("${selectedAsset.name} Mainnet Address", address) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Copy ${selectedAsset.name} Address")
+                }
+            }
+            if (selectedAsset == CryptoAsset.BTC) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.activeBtcReceiveCount > 1) {
+                        OutlinedButton(
+                            onClick = { onSelectBtcIndex((state.activeBtcReceiveIndex + 1) % state.activeBtcReceiveCount) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Switch (${state.activeBtcReceiveIndex + 1}/${state.activeBtcReceiveCount})") }
+                    }
+                    OutlinedButton(onClick = onAddNextBtcAddress, modifier = Modifier.weight(1f)) {
+                        Text("+ New BTC Address")
+                    }
+                }
+            } else if (state.activeSolanaAccounts.size > 1) {
+                OutlinedButton(
+                    onClick = {
+                        val list = state.activeSolanaAccounts
+                        val pos = list.indexOfFirst { it.accountIndex == state.activeSolanaAccountIndex }.coerceAtLeast(0)
+                        onSelectSolAccount(list[(pos + 1) % list.size].accountIndex)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Switch SOL Account (${state.activeSolanaAccounts.size} available)") }
+            }
+            Text(
+                text = if (selectedAsset == CryptoAsset.BTC)
+                    "Derivation: m/84'/0'/0'/0/${state.activeBtcReceiveIndex} • Send ONLY Bitcoin Mainnet (BTC) to this address."
+                else
+                    "Derivation: m/44'/501'/${state.activeSolanaAccountIndex}'/0' • Send ONLY Solana Mainnet-Beta (SOL) to this address.",
+                style = MaterialTheme.typography.labelSmall,
+                color = AegisColors.TextSecondary
+            )
+        }
     }
 }
 
@@ -643,478 +1690,6 @@ private fun HotOnboardingFlow(
 }
 
 @Composable
-private fun PortfolioTab(
-    state: HotWalletUiState,
-    onSendBtc: () -> Unit,
-    onReceive: () -> Unit,
-    onCopy: (String, String) -> Unit
-) {
-    // Total Balance Card
-    SectionCard(borderColor = AegisColors.BorderSubtle) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = if (state.activeMode == ActiveWalletMode.HOT_SIGNER) "Hot Wallet Total Value" else "Cold Vault Watch-Only Balance",
-                style = MaterialTheme.typography.labelLarge,
-                color = AegisColors.TextSecondary
-            )
-            Text(
-                text = Formatters.formatUsd(state.totalUsdValue),
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.ExtraBold,
-                color = AegisColors.TextPrimary
-            )
-            val priceInfo = state.prices?.let {
-                "BTC ${Formatters.formatUsd(it.btcUsd)} • SOL ${Formatters.formatUsd(it.solUsd)} (${it.source})"
-            } ?: "Fetching live BTC & SOL Mainnet prices..."
-            Text(text = priceInfo, style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
-            Text(
-                text = "App Service Fee Policy: \$0.0001 USD (0.01¢) + real network fee • BTC 294-sat dust protected",
-                style = MaterialTheme.typography.labelSmall,
-                color = AegisColors.SolanaMint
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onSendBtc, modifier = Modifier.weight(1f)) { Text("Send") }
-                OutlinedButton(onClick = onReceive, modifier = Modifier.weight(1f)) { Text("Receive") }
-            }
-        }
-    }
-
-    // Bitcoin Asset Card
-    SectionCard(borderColor = AegisColors.BitcoinOrange.copy(alpha = 0.45f)) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Bitcoin (BTC)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.BitcoinOrange)
-                StatusPill("BIP-84 SegWit", AegisColors.BitcoinOrange)
-            }
-            Text(
-                text = Formatters.formatBtc(state.btcTotalSats),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = AegisColors.TextPrimary,
-                fontFamily = FontFamily.Monospace
-            )
-            Text(
-                text = "${Formatters.formatUsd(state.btcUsdValue)} • ${state.btcTotalSats} sats (${state.btcUtxos.size} UTXOs)",
-                style = MaterialTheme.typography.bodySmall,
-                color = AegisColors.TextSecondary
-            )
-            if (state.btcUnconfirmedSats != 0L) {
-                Text(
-                    text = "Unconfirmed mempool delta: ${state.btcUnconfirmedSats} sats",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AegisColors.WarningAmber
-                )
-            }
-            HorizontalDivider(color = AegisColors.BorderSubtle)
-            KeyValueRow(
-                label = "Receive (m/84'/0'/0'/0/0)",
-                value = Formatters.shortenAddress(state.activeBtcIdentity?.receiveAddress0.orEmpty()),
-                monospace = true
-            )
-            KeyValueRow(
-                label = "Live Mempool Fees",
-                value = "Eco ${state.btcRecommendedFees.economyFee} • 1h ${state.btcRecommendedFees.hourFee} • Fast ${state.btcRecommendedFees.fastestFee} sat/vB"
-            )
-        }
-    }
-
-    // Solana Asset Card
-    SectionCard(borderColor = AegisColors.SolanaMint.copy(alpha = 0.45f)) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Solana (SOL)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaMint)
-                StatusPill("Mainnet-Beta", AegisColors.SolanaMint)
-            }
-            Text(
-                text = Formatters.formatSol(state.solLamports),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = AegisColors.TextPrimary,
-                fontFamily = FontFamily.Monospace
-            )
-            Text(
-                text = "${Formatters.formatUsd(state.solUsdValue)} • ${state.solLamports} lamports",
-                style = MaterialTheme.typography.bodySmall,
-                color = AegisColors.TextSecondary
-            )
-            HorizontalDivider(color = AegisColors.BorderSubtle)
-            KeyValueRow(
-                label = "Address (m/44'/501'/0'/0')",
-                value = Formatters.shortenAddress(state.activeSolAddress.orEmpty()),
-                monospace = true
-            )
-            KeyValueRow(
-                label = "Base Validator Fee",
-                value = "5,000 lamports (~0.000005 SOL)"
-            )
-        }
-    }
-
-    // Recent Mainnet Activity
-    SectionCard {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "Recent On-Chain Activity",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = AegisColors.TextPrimary
-            )
-            if (state.btcRecentTxs.isEmpty() && state.solRecentSigs.isEmpty()) {
-                Text(
-                    text = "No confirmed Mainnet transactions yet for these addresses. Deposit real BTC or SOL to your Receive address and tap Refresh.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AegisColors.TextSecondary
-                )
-            } else {
-                state.btcRecentTxs.take(6).forEach { tx ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onCopy("BTC TXID", tx.txid) }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "BTC ${if (tx.netSats >= 0) "Received" else "Sent"} (${if (tx.confirmed) "Confirmed" else "Mempool"})",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (tx.netSats >= 0) AegisColors.SuccessGreen else AegisColors.BitcoinOrange
-                            )
-                            Text(
-                                text = Formatters.shortenAddress(tx.txid, 10, 10),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AegisColors.TextMuted,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        Text(
-                            text = "${if (tx.netSats >= 0) "+" else ""}${Formatters.formatBtc(tx.netSats)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = AegisColors.TextPrimary
-                        )
-                    }
-                    HorizontalDivider(color = AegisColors.BorderSubtle.copy(alpha = 0.5f))
-                }
-                state.solRecentSigs.take(6).forEach { sig ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onCopy("SOL Signature", sig.signature) }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "SOL ${if (sig.succeeded) sig.confirmationStatus else "Failed"} (slot ${sig.slot})",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (sig.succeeded) AegisColors.SolanaMint else AegisColors.DangerRed
-                            )
-                            Text(
-                                text = Formatters.shortenAddress(sig.signature, 10, 10),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AegisColors.TextMuted,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = AegisColors.TextMuted)
-                    }
-                    HorizontalDivider(color = AegisColors.BorderSubtle.copy(alpha = 0.5f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SendTab(
-    state: HotWalletUiState,
-    onScanRecipient: ((String) -> Unit) -> Unit,
-    onSendBtc: (String, String, Long, String?) -> Unit,
-    onSendSol: (String, String, String?) -> Unit,
-    onCopyTxId: (String) -> Unit
-) {
-    var selectedAsset by remember { mutableStateOf(CryptoAsset.BTC) }
-    var recipient by remember { mutableStateOf("") }
-    var amountText by remember { mutableStateOf("") }
-    var btcFeeRate by remember(state.btcRecommendedFees) { mutableLongStateOf(state.btcRecommendedFees.hourFee) }
-    var customFeeText by remember(state.btcRecommendedFees) { mutableStateOf(state.btcRecommendedFees.hourFee.toString()) }
-    var pinForHotSign by remember { mutableStateOf("") }
-
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ModeChip(
-            label = "Send Bitcoin (BTC)",
-            selected = selectedAsset == CryptoAsset.BTC,
-            accent = AegisColors.BitcoinOrange,
-            onClick = { selectedAsset = CryptoAsset.BTC; recipient = ""; amountText = "" },
-            modifier = Modifier.weight(1f)
-        )
-        ModeChip(
-            label = "Send Solana (SOL)",
-            selected = selectedAsset == CryptoAsset.SOL,
-            accent = AegisColors.SolanaMint,
-            onClick = { selectedAsset = CryptoAsset.SOL; recipient = ""; amountText = "" },
-            modifier = Modifier.weight(1f)
-        )
-    }
-
-    state.lastBroadcastTxId?.let { txId ->
-        SectionCard(borderColor = AegisColors.SuccessGreen) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Broadcasted to ${state.lastBroadcastAsset?.name} Mainnet", color = AegisColors.SuccessGreen, fontWeight = FontWeight.Bold)
-                Text(txId, color = AegisColors.TextPrimary, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
-                OutlinedButton(onClick = { onCopyTxId(txId) }) { Text("Copy TXID / Signature") }
-            }
-        }
-    }
-
-    SectionCard {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (selectedAsset == CryptoAsset.BTC) "Bitcoin Mainnet Transfer" else "Solana Mainnet-Beta Transfer",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = AegisColors.TextPrimary
-                )
-                Text(
-                    text = if (selectedAsset == CryptoAsset.BTC) "Avail: ${Formatters.formatBtc(state.btcTotalSats)}" else "Avail: ${Formatters.formatSol(state.solLamports)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AegisColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = recipient,
-                    onValueChange = { recipient = it.trim() },
-                    label = { Text(if (selectedAsset == CryptoAsset.BTC) "Recipient BTC Address (bc1/1/3)" else "Recipient SOL Address") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = { onScanRecipient { scanned -> recipient = scanned } }) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan Recipient QR", tint = MaterialTheme.colorScheme.primary)
-                }
-            }
-
-            if (recipient.isNotBlank()) {
-                val addrValidation = if (selectedAsset == CryptoAsset.BTC) {
-                    runCatching {
-                        val parsed = BitcoinAddress.parseMainnetAddress(recipient)
-                        true to "Valid Bitcoin Mainnet ${parsed.scriptType.name} address"
-                    }.getOrElse { false to (it.message ?: "Invalid Bitcoin Mainnet address") }
-                } else {
-                    if (SolanaKeypair.isValidSolanaAddress(recipient)) {
-                        true to "Valid Solana Mainnet-Beta Ed25519 address"
-                    } else {
-                        false to "Invalid Solana Base58 public key"
-                    }
-                }
-                Text(
-                    text = addrValidation.second,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (addrValidation.first) AegisColors.SuccessGreen else AegisColors.DangerRed
-                )
-            }
-
-            OutlinedTextField(
-                value = amountText,
-                onValueChange = { amountText = it },
-                label = { Text("Amount (${selectedAsset.name})") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (selectedAsset == CryptoAsset.BTC) {
-                Text("Bitcoin Mainnet Miner Fee Rate (sat/vB)", style = MaterialTheme.typography.labelMedium, color = AegisColors.TextSecondary)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        "Min" to state.btcRecommendedFees.minimumFee,
-                        "Eco" to state.btcRecommendedFees.economyFee,
-                        "1h" to state.btcRecommendedFees.hourFee,
-                        "Fast" to state.btcRecommendedFees.fastestFee
-                    ).forEach { (label, rate) ->
-                        OutlinedButton(
-                            onClick = { btcFeeRate = rate; customFeeText = rate.toString() },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = if (btcFeeRate == rate) AegisColors.BitcoinOrange else AegisColors.TextSecondary
-                            )
-                        ) { Text("$label\n$rate", style = MaterialTheme.typography.labelSmall) }
-                    }
-                }
-                OutlinedTextField(
-                    value = customFeeText,
-                    onValueChange = {
-                        customFeeText = it.filter { ch -> ch.isDigit() }
-                        customFeeText.toLongOrNull()?.let { r -> if (r >= 1L) btcFeeRate = r }
-                    },
-                    label = { Text("Custom Miner Fee (sat/vB, min 1)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            // Transparent Real Fee Breakdown Box
-            val btcPrice = state.prices?.btcUsd ?: 90_000.0
-            val solPrice = state.prices?.solUsd ?: 180.0
-            SectionCard(backgroundColor = AegisColors.CardElevated) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Live Mainnet Fee Breakdown", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
-                    if (selectedAsset == CryptoAsset.BTC) {
-                        val estVBytes = 141 // typical 1-in 2-out P2WPKH
-                        val estMinerSats = estVBytes * btcFeeRate
-                        val estMinerUsd = (estMinerSats / 1e8) * btcPrice
-                        val svcQuote = FeePolicy.calculateBitcoinServiceFee(
-                            btcUsdPrice = btcPrice,
-                            treasuryAddress = state.settings.btcTreasuryAddress.takeIf { it.isNotBlank() }
-                        )
-                        KeyValueRow("Est. Network Miner Fee", "~$estMinerSats sats (${Formatters.formatUsd(estMinerUsd)}) @ $btcFeeRate sat/vB")
-                        KeyValueRow("App Service Fee Target", "\$0.0001 USD (0.01 cent USD)", valueColor = AegisColors.SolanaMint)
-                        Text(svcQuote.explanation, style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
-                    } else {
-                        val netFeeUsd = (SolanaKeypair.BASE_NETWORK_FEE_LAMPORTS / 1e9) * solPrice
-                        val svcQuote = FeePolicy.calculateSolanaServiceFee(
-                            solUsdPrice = solPrice,
-                            treasuryAddress = state.settings.solTreasuryAddress.takeIf { it.isNotBlank() }
-                        )
-                        KeyValueRow("Validator Network Fee", "5,000 lamports (${Formatters.formatUsd(netFeeUsd)})")
-                        KeyValueRow("App Service Fee Target", "\$0.0001 USD (~${svcQuote.calculatedLamports} lamports)", valueColor = AegisColors.SolanaMint)
-                        Text(svcQuote.explanation, style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
-                    }
-                }
-            }
-
-            if (state.activeMode == ActiveWalletMode.HOT_SIGNER) {
-                OutlinedTextField(
-                    value = pinForHotSign,
-                    onValueChange = { if (it.length <= 24) pinForHotSign = it },
-                    label = { Text("Enter Hot Wallet PIN to Sign & Broadcast") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            Button(
-                onClick = {
-                    val pinArg = if (state.activeMode == ActiveWalletMode.HOT_SIGNER) pinForHotSign else null
-                    if (selectedAsset == CryptoAsset.BTC) {
-                        onSendBtc(recipient, amountText, btcFeeRate, pinArg)
-                    } else {
-                        onSendSol(recipient, amountText, pinArg)
-                    }
-                    pinForHotSign = ""
-                },
-                enabled = !state.isSending && recipient.isNotBlank() && amountText.isNotBlank() &&
-                    (state.activeMode == ActiveWalletMode.COLD_WATCH_ONLY || pinForHotSign.length >= 6),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (state.isSending) {
-                    CircularProgressIndicator(modifier = Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-                Text(
-                    if (state.activeMode == ActiveWalletMode.HOT_SIGNER)
-                        "Sign & Broadcast to ${selectedAsset.name} Mainnet"
-                    else
-                        "Build Unsigned ${if (selectedAsset == CryptoAsset.BTC) "BIP-174 PSBT" else "Solana TX"} for Cold Vault"
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReceiveTab(
-    state: HotWalletUiState,
-    onCopy: (String, String) -> Unit
-) {
-    var selectedAsset by remember { mutableStateOf(CryptoAsset.BTC) }
-    val address = if (selectedAsset == CryptoAsset.BTC) {
-        state.activeBtcIdentity?.receiveAddress0.orEmpty()
-    } else {
-        state.activeSolAddress.orEmpty()
-    }
-
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ModeChip(
-            label = "Receive BTC",
-            selected = selectedAsset == CryptoAsset.BTC,
-            accent = AegisColors.BitcoinOrange,
-            onClick = { selectedAsset = CryptoAsset.BTC },
-            modifier = Modifier.weight(1f)
-        )
-        ModeChip(
-            label = "Receive SOL",
-            selected = selectedAsset == CryptoAsset.SOL,
-            accent = AegisColors.SolanaMint,
-            onClick = { selectedAsset = CryptoAsset.SOL },
-            modifier = Modifier.weight(1f)
-        )
-    }
-
-    SectionCard {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = if (selectedAsset == CryptoAsset.BTC) "Bitcoin Mainnet (Native SegWit bc1q)" else "Solana Mainnet-Beta (Ed25519)",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = AegisColors.TextPrimary
-            )
-            if (address.isNotBlank()) {
-                StaticQrImage(content = address)
-                Text(
-                    text = address,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = AegisColors.TextPrimary
-                )
-                Button(
-                    onClick = { onCopy("${selectedAsset.name} Mainnet Address", address) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Copy ${selectedAsset.name} Address")
-                }
-            }
-            Text(
-                text = if (selectedAsset == CryptoAsset.BTC)
-                    "Derivation: m/84'/0'/0'/0/0 • Send ONLY Bitcoin Mainnet (BTC) to this address."
-                else
-                    "Derivation: m/44'/501'/0'/0' • Send ONLY Solana Mainnet-Beta (SOL) to this address.",
-                style = MaterialTheme.typography.labelSmall,
-                color = AegisColors.TextSecondary
-            )
-        }
-    }
-}
-
-@Composable
 private fun ColdBridgeOverlay(
     pending: PendingColdTransfer,
     isBroadcasting: Boolean,
@@ -1230,7 +1805,6 @@ private fun VaultSettingsTab(
     var revealPin by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
 
-    // Cold Vault Pairing Section
     SectionCard(borderColor = AegisColors.ColdCyan.copy(alpha = 0.5f)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1241,8 +1815,8 @@ private fun VaultSettingsTab(
             if (cold != null) {
                 KeyValueRow("Vault Label", cold.label)
                 KeyValueRow("BTC Fingerprint", cold.btcMasterFingerprint, monospace = true)
-                KeyValueRow("Cold BTC", Formatters.shortenAddress(cold.btcReceiveAddress0), monospace = true)
-                KeyValueRow("Cold SOL", Formatters.shortenAddress(cold.solanaAddress), monospace = true)
+                KeyValueRow("Cold BTC", "${Formatters.shortenAddress(cold.btcReceiveAddress0)} (${cold.btcReceiveCount} addr)", monospace = true)
+                KeyValueRow("Cold SOL", "${Formatters.shortenAddress(cold.solanaAddress)} (${cold.resolvedSolanaAccounts().size} acct)", monospace = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onPairColdQr, modifier = Modifier.weight(1f)) { Text("Re-Pair QR") }
                     OutlinedButton(onClick = onUnpairCold, modifier = Modifier.weight(1f)) { Text("Unpair") }
@@ -1267,7 +1841,6 @@ private fun VaultSettingsTab(
         }
     }
 
-    // $0.0001 USD App Service Fee Treasury Settings
     SectionCard(borderColor = AegisColors.SolanaMint.copy(alpha = 0.45f)) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("App Service Fee Treasury (\$0.0001 USD / 0.01¢)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaMint)
@@ -1322,7 +1895,6 @@ private fun VaultSettingsTab(
         }
     }
 
-    // Hot Wallet Key Backup & Security
     SectionCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Hot Wallet Key Management", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)

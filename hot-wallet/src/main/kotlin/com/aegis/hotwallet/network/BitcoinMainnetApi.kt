@@ -59,14 +59,31 @@ class BitcoinMainnetApi(
         return if (custom != null) listOf(custom) + defaultBases else defaultBases
     }
 
+    suspend fun fetchSingleAddressBalanceSats(
+        address: String,
+        customBaseUrl: String? = null
+    ): Long = withContext(Dispatchers.IO) {
+        val raw = getWithFailover("/address/${address.trim()}/utxo", customBaseUrl)
+        val arr = json.parseToJsonElement(raw).jsonArray
+        arr.sumOf { el -> el.jsonObject["value"]?.jsonPrimitive?.longOrNull ?: 0L }
+    }
+
     suspend fun fetchPortfolio(
         identity: BitcoinAccountIdentity,
+        receiveCount: Int = 1,
         customBaseUrl: String? = null
     ): BitcoinPortfolioSnapshot = withContext(Dispatchers.IO) {
-        val addresses = listOf(
-            Triple(identity.receiveAddress0, 0, 0),
-            Triple(identity.changeAddress0, 1, 0)
-        )
+        val count = receiveCount.coerceIn(1, 25)
+        val addresses = mutableListOf<Triple<String, Int, Int>>()
+        for (idx in 0 until count) {
+            val addr = if (idx == 0) {
+                identity.receiveAddress0
+            } else {
+                com.aegis.wallet.core.bitcoin.BitcoinSigner.deriveWatchOnlyAddress(identity.accountZpub, 0, idx).first
+            }
+            addresses.add(Triple(addr, 0, idx))
+        }
+        addresses.add(Triple(identity.changeAddress0, 1, 0))
         val ownAddressSet = addresses.map { it.first }.toSet()
 
         val allUtxos = mutableListOf<BitcoinUtxo>()

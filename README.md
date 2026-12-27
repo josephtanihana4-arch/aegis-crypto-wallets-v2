@@ -9,6 +9,13 @@ Two separate, production-oriented Android applications built with shared, verifi
 | **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing) **and** watch-only companion for the Cold Vault (builds unsigned BTC PSBTs & Solana messages, broadcasts after Cold Vault signs) |
 | **Aegis Cold Vault** | `com.aegis.coldvault` | **NONE** (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` explicitly stripped via `tools:node="remove"` + zero networking dependencies) | Strictly air-gapped offline key generator, dual-encrypted vault, human-readable transaction verifier, and offline QR / file signer |
 
+## What's New in v1.1.0
+
+- **Send Crypto Upgrades**: Inline BTC & SOL Address Book contact picker, BIP-21 (`bitcoin:...`) & Solana Pay (`solana:...`) QR auto-fill (address + amount), real `25%` / `50%` / `MAX` sweep buttons (subtracting exact live SegWit miner fees or Solana validator + `$0.0001 USD` service fees), live USD conversion, and an explicit pre-broadcast confirmation screen.
+- **Add BTC & SOL Addresses (Address Book + Multi-Address HD Derivation)**:
+  - **Saved Address Book (`Addresses` tab)**: Add named Bitcoin Mainnet (`bc1q…`, `bc1p…`, `1…`, `3…`) and Solana Mainnet-Beta (`Base58`) addresses via paste or QR scan, check live on-chain Mainnet balances directly on any saved address, and 1-tap **Send** to any contact.
+  - **My Derived HD Addresses**: Derive and add additional real BIP-84 Bitcoin receive addresses (`m/84'/0'/0'/0/1`, `0/2`, …) and SLIP-0010 Solana accounts (`m/44'/501'/1'/0'`, `2'/0'`, …) in both Hot Wallet and Cold Vault, with automatic multi-address UTXO scanning and Cold Vault auto-match offline signing.
+
 ## Cryptographic Standards Implemented (`:crypto-core`)
 
 - **BIP-39**: Cryptographically secure 12-word (128-bit) and 24-word (256-bit) mnemonic generation via `SecureRandom`, verified against the official 2048-word English wordlist (SHA-256 `2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda`), PBKDF2-HMAC-SHA512 (2048 rounds).

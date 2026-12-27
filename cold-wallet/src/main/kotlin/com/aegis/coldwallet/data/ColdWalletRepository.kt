@@ -13,7 +13,7 @@ import kotlinx.serialization.json.Json
 
 /**
  * Strictly offline Cold Vault repository. Never touches any network API.
- * Persists only the dual-encrypted seed blob and non-sensitive public watch-only pairing info.
+ * Supports multi-address BIP-84 Bitcoin and multi-account SLIP-0010 Solana derivation offline.
  */
 class ColdWalletRepository(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -40,7 +40,7 @@ class ColdWalletRepository(context: Context) {
             val solAddr = SolanaKeypair.deriveAddressFromSeed(seed, 0)
             vaultStore.saveMnemonic(normalized, pin)
             val pairing = AirGapProtocol.WatchOnlyPairingPayload(
-                version = 1,
+                version = 2,
                 network = "mainnet",
                 label = label.trim().ifEmpty { "Aegis Cold Vault" },
                 btcMasterFingerprint = btc.masterFingerprintHex,
@@ -49,13 +49,40 @@ class ColdWalletRepository(context: Context) {
                 btcReceivePubKeyHex0 = btc.receivePubKeyHex0,
                 btcChangeAddress0 = btc.changeAddress0,
                 btcChangePubKeyHex0 = btc.changePubKeyHex0,
-                solanaAddress = solAddr
+                solanaAddress = solAddr,
+                btcReceiveCount = 1,
+                solanaAccounts = listOf(AirGapProtocol.SolanaPublicAccount(0, solAddr, "SOL Account #0"))
             )
             prefs.edit().putString(KEY_PUBLIC_PAIRING, json.encodeToString(pairing)).apply()
             pairing
         } finally {
             HashUtils.zeroOut(seed)
         }
+    }
+
+    fun addNextBitcoinAddress(): AirGapProtocol.WatchOnlyPairingPayload {
+        val current = getPublicPairing() ?: error("Cold Vault not initialized")
+        val nextCount = (current.btcReceiveCount + 1).coerceAtMost(25)
+        val updated = current.copy(version = 2, btcReceiveCount = nextCount)
+        prefs.edit().putString(KEY_PUBLIC_PAIRING, json.encodeToString(updated)).apply()
+        return updated
+    }
+
+    fun deriveAndAddSolanaAccount(pin: String, customLabel: String? = null): AirGapProtocol.WatchOnlyPairingPayload {
+        val current = getPublicPairing() ?: error("Cold Vault not initialized")
+        val existing = current.resolvedSolanaAccounts()
+        val nextIndex = (existing.maxOfOrNull { it.accountIndex } ?: -1) + 1
+        require(nextIndex < 25) { "Maximum 25 derived Solana accounts reached" }
+        val newAddr = withUnlockedSeed(pin) { seed ->
+            SolanaKeypair.deriveAddressFromSeed(seed, nextIndex)
+        }
+        val label = customLabel?.trim()?.takeIf { it.isNotEmpty() } ?: "SOL Account #$nextIndex"
+        val updated = current.copy(
+            version = 2,
+            solanaAccounts = existing + AirGapProtocol.SolanaPublicAccount(nextIndex, newAddr, label)
+        )
+        prefs.edit().putString(KEY_PUBLIC_PAIRING, json.encodeToString(updated)).apply()
+        return updated
     }
 
     fun getBitcoinIdentity(): BitcoinAccountIdentity? {
