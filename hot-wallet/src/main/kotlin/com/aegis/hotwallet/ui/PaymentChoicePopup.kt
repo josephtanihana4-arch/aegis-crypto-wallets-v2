@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.res.painterResource
 import com.aegis.wallet.ui.R as UiSharedR
+import com.aegis.wallet.ui.components.ProviderLogoIcon
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -329,6 +330,7 @@ fun PaymentChoicePopup(
                                     label = "${method.displayName} (${method.minimumAmount} ${method.minimumCurrency})",
                                     selected = selectedFiatKey == method.key,
                                     accent = AegisColors.SolanaMint,
+                                    logoKey = method.key,
                                     onClick = {
                                         selectedFiatKey = method.key
                                         currency = method.minimumCurrency
@@ -650,17 +652,22 @@ private fun PopupChip(
     selected: Boolean,
     accent: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    logoKey: String? = null
 ) {
-    Box(
+    Row(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) accent.copy(alpha = 0.24f) else AegisColors.CardElevated)
             .border(1.dp, if (selected) accent else AegisColors.BorderSubtle, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (!logoKey.isNullOrBlank()) {
+            ProviderLogoIcon(key = logoKey, contentDescription = label, sizeDp = 16)
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,

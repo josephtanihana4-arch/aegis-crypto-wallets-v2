@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.res.painterResource
 import com.aegis.wallet.ui.R as UiSharedR
+import com.aegis.wallet.ui.components.ProviderLogoIcon
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -324,18 +325,24 @@ fun ColdOnRampTab(
                 displayMethods.forEach { (key, label) ->
                     val sel = selectedMethodKey == key
                     val accent = if (key == "crypto") AegisColors.BitcoinOrange else AegisColors.SolanaPurple
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                        color = if (sel) Color.White else AegisColors.TextPrimary,
+                    Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (sel) accent else AegisColors.CardDark)
                             .border(1.dp, if (sel) accent else AegisColors.BorderSubtle, RoundedCornerShape(8.dp))
                             .clickable { selectedMethodKey = key; localError = null }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProviderLogoIcon(key = key, contentDescription = label, sizeDp = 16)
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (sel) Color.White else AegisColors.TextPrimary
+                        )
+                    }
                 }
             }
 

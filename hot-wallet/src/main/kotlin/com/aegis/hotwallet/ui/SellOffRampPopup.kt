@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.res.painterResource
 import com.aegis.wallet.ui.R as UiSharedR
+import com.aegis.wallet.ui.components.ProviderLogoIcon
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -327,14 +328,17 @@ fun SellOffRampPopup(
 
                     methodChoices.forEach { (key, label) ->
                         val isSel = selectedMethodKey == key
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (isSel) AegisColors.BitcoinOrange.copy(alpha = 0.22f) else AegisColors.CardDark)
                                 .border(1.dp, if (isSel) AegisColors.BitcoinOrange else AegisColors.BorderSubtle, RoundedCornerShape(10.dp))
                                 .clickable { selectedMethodKey = key; localError = null }
-                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            ProviderLogoIcon(key = key, contentDescription = label, sizeDp = 16)
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelSmall,
