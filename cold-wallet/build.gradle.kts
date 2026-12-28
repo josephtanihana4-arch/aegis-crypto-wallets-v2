@@ -13,10 +13,13 @@ android {
         applicationId = "com.aegis.coldvault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.11.0"
+        versionCode = 18
+        versionName = "1.12.0"
 
         val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        val defaultCnKey = (System.getenv("CHANGENOW_API_KEY") ?: "")
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         val defaultRelayUrl = (System.getenv("PAYMEGATE_RELAY_URL")
@@ -26,7 +29,13 @@ android {
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         buildConfigField("String", "DEFAULT_PAYMEGATE_API_KEY", "\"$defaultPmgKey\"")
+        buildConfigField("String", "DEFAULT_CHANGENOW_API_KEY", "\"$defaultCnKey\"")
         buildConfigField("String", "DEFAULT_PAYMEGATE_RELAY_URL", "\"$defaultRelayUrl\"")
+        buildConfigField(
+            "String",
+            "CHANGENOW_WIDGET_URL",
+            "\"https://changenow.io/embeds/exchange-widget/v2/widget.html?FAQ=false&amount=50&amountFiat=50&backgroundColor=0B0E14&darkMode=true&from=btc&fromFiat=usd&horizontal=false&isFiat=true&lang=en-US&locales=false&logo=true&primaryColor=00C26F&to=sol&toFiat=btc&toTheMoon=true\""
+        )
     }
 
     signingConfigs {

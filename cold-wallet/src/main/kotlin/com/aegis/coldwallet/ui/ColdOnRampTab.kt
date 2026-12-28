@@ -1,5 +1,6 @@
 package com.aegis.coldwallet.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,8 +14,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.res.painterResource
+import com.aegis.wallet.ui.R as UiSharedR
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -86,6 +90,7 @@ fun ColdOnRampTab(
         currency: String,
         email: String
     ) -> Unit,
+    onOpenChangeNowTerminal: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
@@ -117,9 +122,17 @@ fun ColdOnRampTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Image(
+                    painter = painterResource(id = UiSharedR.drawable.ic_provider_paymegate),
+                    contentDescription = "PayMeGate",
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Private On-Ramp & Private Off-Ramp WebView",
+                        text = "PayMeGate & ChangeNOW Pay Terminals",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = AegisColors.TextPrimary
@@ -383,6 +396,41 @@ fun ColdOnRampTab(
         }
     }
 
+    // Live ChangeNOW On-Ramp, Off-Ramp & Swap Pay Terminal
+    SectionCard(borderColor = AegisColors.SolanaMint.copy(alpha = 0.7f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(id = UiSharedR.drawable.ic_provider_changenow),
+                    contentDescription = "ChangeNOW",
+                    modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
+                )
+                Text(
+                    text = "ChangeNOW Pay Terminal",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = AegisColors.SolanaMint,
+                    modifier = Modifier.weight(1f)
+                )
+                StatusPill("LIVE TERMINAL", AegisColors.SolanaMint)
+            }
+            Text(
+                text = "Live fiat On-Ramp (Buy), Off-Ramp (Sell), and BTC ↔ SOL instant swap powered by ChangeNOW (zero simulation).",
+                style = MaterialTheme.typography.bodySmall,
+                color = AegisColors.TextSecondary
+            )
+            OutlinedButton(
+                onClick = onOpenChangeNowTerminal,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Open ChangeNOW Live On-Ramp / Off-Ramp / Swap", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
 }
 
 @Composable

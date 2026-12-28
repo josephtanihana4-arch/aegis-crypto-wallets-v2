@@ -221,6 +221,20 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun openChangeNowTerminal() {
+        _state.update { s ->
+            s.copy(
+                activeWebCheckout = ColdWebCheckoutState(
+                    title = "ChangeNOW On-Ramp & Off-Ramp",
+                    subtitle = "Live Fiat Buy / Sell & BTC ↔ SOL Swap Terminal",
+                    url = com.aegis.coldwallet.BuildConfig.CHANGENOW_WIDGET_URL,
+                    modeBadge = "CHANGENOW LIVE",
+                    order = null
+                )
+            )
+        }
+    }
+
     fun closeColdWebCheckout() {
         _state.update { it.copy(activeWebCheckout = null) }
     }
