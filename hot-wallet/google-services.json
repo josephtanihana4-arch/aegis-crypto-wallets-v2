@@ -12,7 +12,20 @@
           "package_name": "com.aegis.coldvault"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "513893280002-lsmh3gah2sm1f4eqtb581fk6n3lal820.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aegis.coldvault",
+            "certificate_hash": "8faf9643bac4c58799e0bfc838e0cec42d2c27d8"
+          }
+        },
+        {
+          "client_id": "513893280002-pav509e1ql097rulu1h3boigrhpojfg8.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCQU5OkT5FD8JGNuXcflsHNNA_k70uAnro"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "513893280002-960njfe7445u13pnmq7hu77u0qhpgm1e.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     },
@@ -31,7 +49,20 @@
           "package_name": "com.aegis.hotwallet"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "513893280002-cbi7pldhrahkst9bjt2skkbb25krcop9.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aegis.hotwallet",
+            "certificate_hash": "8faf9643bac4c58799e0bfc838e0cec42d2c27d8"
+          }
+        },
+        {
+          "client_id": "513893280002-pav509e1ql097rulu1h3boigrhpojfg8.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCQU5OkT5FD8JGNuXcflsHNNA_k70uAnro"
@@ -39,7 +70,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "513893280002-960njfe7445u13pnmq7hu77u0qhpgm1e.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
