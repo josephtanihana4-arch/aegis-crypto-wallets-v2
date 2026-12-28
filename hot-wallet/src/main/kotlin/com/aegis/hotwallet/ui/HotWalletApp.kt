@@ -376,32 +376,25 @@ fun HotWalletApp(
         if (state.showSellOffRampModal) {
             SellOffRampPopup(
                 state = state,
-                onCreatePayMeGateSellOrder = { fiatAmt, cur, methodKeys, email, asset ->
-                    viewModel.createPayMeGateOnRampOrder(
-                        amountDecimal = fiatAmt,
-                        currency = cur,
-                        paymentMethodsKeys = methodKeys,
-                        customerEmail = email,
-                        customerFullName = "",
-                        targetAsset = asset,
-                        autoSyncBtcAndSol = false,
-                        customDescription = "Aegis ${asset.name} PayMeGate Sell / Checkout ($fiatAmt $cur)",
-                        openWebViewImmediately = true,
-                        flowType = "OFFRAMP"
-                    )
-                },
-                onOpenChangeNowOffRamp = {
+                onOpenMoonPayOffRamp = { moonPayUrl, asset, fiatCur ->
                     viewModel.dismissSellOffRampPopup()
                     viewModel.openInAppCheckout(
-                        title = "ChangeNOW Off-Ramp (Sell Crypto)",
-                        subtitle = "Live Crypto-to-Fiat Off-Ramp (BTC / SOL)",
-                        url = com.aegis.hotwallet.BuildConfig.CHANGENOW_OFFRAMP_URL
+                        title = "PayBox • MoonPay Off-Ramp (Sell ${asset.name})",
+                        subtitle = "Live MoonPay ${asset.name} → $fiatCur Off-Ramp",
+                        url = moonPayUrl,
+                        modeBadge = "OFF-RAMP SELL",
+                        quickSendAsset = asset
                     )
                 },
-                onOpenSettings = {
+                onOpenChangeNowOffRamp = { asset ->
                     viewModel.dismissSellOffRampPopup()
-                    vaultSubTab = VaultSubTab.SETTINGS
-                    activeTab = HotTab.VAULT
+                    viewModel.openInAppCheckout(
+                        title = "ChangeNOW Off-Ramp (Sell ${asset.name})",
+                        subtitle = "Live Crypto-to-Fiat Off-Ramp (${asset.name})",
+                        url = com.aegis.hotwallet.BuildConfig.CHANGENOW_OFFRAMP_URL,
+                        modeBadge = "OFF-RAMP SELL",
+                        quickSendAsset = asset
+                    )
                 },
                 onDismiss = { viewModel.dismissSellOffRampPopup() }
             )

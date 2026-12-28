@@ -222,7 +222,7 @@ fun ColdWebCheckoutOverlay(
                             settings.javaScriptCanOpenWindowsAutomatically = true
                             settings.setSupportMultipleWindows(true)
                             settings.loadsImagesAutomatically = true
-                            settings.loadWithOverviewMode = true
+                            settings.loadWithOverviewMode = false
                             settings.useWideViewPort = true
                             settings.setSupportZoom(true)
                             settings.builtInZoomControls = true
