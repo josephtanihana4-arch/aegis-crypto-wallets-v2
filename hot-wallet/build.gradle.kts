@@ -13,8 +13,8 @@ android {
         applicationId = "com.aegis.hotwallet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.9.1"
+        versionCode = 16
+        versionName = "1.10.0"
 
         val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
             .replace("\\", "\\\\")
@@ -27,6 +27,7 @@ android {
             .replace("\"", "\\\"")
         buildConfigField("String", "DEFAULT_PAYMEGATE_API_KEY", "\"$defaultPmgKey\"")
         buildConfigField("String", "DEFAULT_PAYMEGATE_RELAY_URL", "\"$defaultRelayUrl\"")
+        buildConfigField("String", "ICRAMP_P2P_URL", "\"https://inpxl-jqaaa-aaaap-qqdwa-cai.icp0.io\"")
     }
 
     signingConfigs {

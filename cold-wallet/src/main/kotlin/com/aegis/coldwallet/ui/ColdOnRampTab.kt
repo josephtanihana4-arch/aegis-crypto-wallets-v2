@@ -86,6 +86,7 @@ fun ColdOnRampTab(
         currency: String,
         email: String
     ) -> Unit,
+    onOpenIcRampP2p: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
@@ -379,6 +380,37 @@ fun ColdOnRampTab(
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
+        }
+    }
+
+    // Live icRamp Decentralized P2P On-Ramp & Off-Ramp (github.com/reymom/ic2P2ramp)
+    SectionCard(borderColor = AegisColors.ColdCyan.copy(alpha = 0.7f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "icRamp P2P On-Ramp & Off-Ramp",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = AegisColors.ColdCyan,
+                    modifier = Modifier.weight(1f)
+                )
+                StatusPill("ICP P2P LIVE", AegisColors.ColdCyan)
+            }
+            Text(
+                text = "Decentralized peer-to-peer fiat ↔ crypto On-Ramp & Off-Ramp for Bitcoin (BTC), Solana (SOL), Ethereum & ICP (PayPal, Stripe, Revolut, Crypto) powered by github.com/reymom/ic2P2ramp.",
+                style = MaterialTheme.typography.bodySmall,
+                color = AegisColors.TextSecondary
+            )
+            OutlinedButton(
+                onClick = onOpenIcRampP2p,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Open Live icRamp P2P WebView (BTC / SOL)", fontWeight = FontWeight.Bold)
             }
         }
     }

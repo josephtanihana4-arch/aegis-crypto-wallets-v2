@@ -265,6 +265,26 @@ fun BuyOnRampTab(
                 }
             }
 
+            // Live icRamp Decentralized P2P On-Ramp & Off-Ramp (github.com/reymom/ic2P2ramp)
+            OutlinedButton(
+                onClick = {
+                    onOpenInAppCheckout(
+                        "icRamp P2P On-Ramp & Off-Ramp",
+                        "Decentralized BTC / SOL / ICP P2P (github.com/reymom/ic2P2ramp)",
+                        com.aegis.hotwallet.BuildConfig.ICRAMP_P2P_URL,
+                        null,
+                        null
+                    )
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Open Live icRamp P2P On-Ramp & Off-Ramp (BTC / SOL / ICP)",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+
             // Missing BTC or SOL Payout Wallet Alert on PayMeGate
             if (serviceReady && state.payMeGateWallet != null && (!btcConfigured || !solConfigured)) {
                 Row(

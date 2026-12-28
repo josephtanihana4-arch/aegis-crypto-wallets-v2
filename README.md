@@ -7,7 +7,14 @@ Two separate, production-oriented Android applications built with shared, verifi
 | App | Package ID | Network Permission | Role |
 |---|---|---|---|
 | **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing), live Mempool/Solana scanner, live PayMeGate On-Ramp & Off-Ramp (Sell) In-App WebView (20 live methods), **and** watch-only companion for Cold Vault |
-| **Aegis Cold Vault** | `com.aegis.coldvault` | `INTERNET`, `ACCESS_NETWORK_STATE` (PayMeGate On-Ramp/Off-Ramp WebView only), `CAMERA` | Dual-encrypted offline key generator, human-readable PSBT/Solana verifier & offline signer, plus direct in-app PayMeGate On-Ramp & Off-Ramp (Sell) WebView |
+| **Aegis Cold Vault** | `com.aegis.coldvault` | `INTERNET`, `ACCESS_NETWORK_STATE` (PayMeGate On-Ramp/Off-Ramp WebView only), `CAMERA` | Dual-encrypted offline key generator, human-readable PSBT/Solana verifier & offline signer, plus direct in-app PayMeGate & icRamp P2P On-Ramp / Off-Ramp WebView |
+
+## What's New in v1.10.0
+
+- **Integrated [`reymom/ic2P2ramp`](https://github.com/reymom/ic2P2ramp) (icRamp Decentralized P2P On-Ramp & Off-Ramp) into Repo & Both APKs**:
+  - Installed `https://github.com/reymom/ic2P2ramp` as a Git submodule at `third_party/ic2P2ramp` (MIT License).
+  - Added 1-tap **Live icRamp P2P On-Ramp & Off-Ramp WebView** (`https://inpxl-jqaaa-aaaap-qqdwa-cai.icp0.io`) for Bitcoin (BTC), Solana (SOL), Ethereum & ICP inside **both** `Aegis Hot Wallet` (`Ramp` tab) and `Aegis Cold Vault` (`On-Ramp` tab), with 1-tap Copy BTC / Copy SOL address bars.
+  - Runs alongside **PayMeGate** (all 20 live methods) powered by the live Cloudflare Worker relay in Public APKs (`RELAY LIVE`, zero embedded secrets) and direct built-in `PAYMEGATE_API_KEY` in PrivateLive APKs (`PRIVATE LIVE`) — **zero simulation**.
 
 ## What's New in v1.9.1
 
