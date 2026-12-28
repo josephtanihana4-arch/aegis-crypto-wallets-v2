@@ -659,6 +659,14 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     receiveCount = current.activeBtcReceiveCount,
                     customBaseUrl = current.settings.customBtcApiUrl
                 )
+                val btcDecision = com.aegis.hotwallet.network.OutboundSendGuard.evaluateBtcSend(
+                    availableSats = freshBtc.confirmedSats + freshBtc.unconfirmedSats,
+                    requestedSats = amountSats,
+                    estimatedFeeSats = (feeRateSatPerVByte * 141L).coerceAtLeast(141L)
+                )
+                if (!btcDecision.approved) {
+                    throw IllegalStateException(btcDecision.message)
+                }
                 val plan = BitcoinTxBuilder.buildTransaction(
                     utxos = freshBtc.utxos,
                     accountIdentity = btcId,
@@ -751,6 +759,16 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     treasuryAddress = treasuryAddr,
                     treasuryCurrentLamports = treasuryLamports
                 )
+
+                val freshSolLamports = solRpc.getBalance(senderAddr, customRpc)
+                val solDecision = com.aegis.hotwallet.network.OutboundSendGuard.evaluateSolSend(
+                    availableLamports = freshSolLamports,
+                    requestedLamports = amountLamports,
+                    estimatedFeeLamports = 5_000L
+                )
+                if (!solDecision.approved) {
+                    throw IllegalStateException(solDecision.message)
+                }
 
                 val transfers = mutableListOf(
                     SolanaTransaction.TransferSpec(senderAddr, cleanRecipient, amountLamports, "Recipient")
