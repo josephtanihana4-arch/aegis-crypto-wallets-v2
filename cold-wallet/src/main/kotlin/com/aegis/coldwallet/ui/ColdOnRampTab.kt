@@ -72,12 +72,26 @@ private val OFFLINE_ONRAMP_PROVIDERS = listOf(
 )
 
 private val OFFLINE_OFFRAMP_PROVIDERS = listOf(
-    "transak" to "Transak Sell (Bank/Card)",
-    "moonpay" to "MoonPay Sell (Card/Bank/PayPal)",
-    "banxa" to "Banxa Sell (Bank/SEPA/Interac)",
-    "ramp" to "Ramp Sell (Instant Bank)",
-    "guardarian" to "Guardarian Sell (Bank/Card)",
-    "paybis" to "Paybis Sell (Card/Bank)"
+    "crypto" to "Crypto (BTC / SOL)",
+    "stripe" to "Stripe",
+    "creditcard" to "Credit Card",
+    "transak" to "Transak",
+    "coinbase" to "Coinbase",
+    "skrill" to "Skrill",
+    "paypal" to "PayPal",
+    "robinhood" to "Robinhood",
+    "revolut" to "Revolut",
+    "topper" to "Topper",
+    "googlepay" to "Google Pay",
+    "applepay" to "Apple Pay",
+    "binance" to "Binance",
+    "banxa" to "Banxa",
+    "blockchaincom" to "Blockchain.com",
+    "particle" to "Particle",
+    "cashapp" to "Cash App",
+    "venmo" to "Venmo",
+    "sardine" to "Sardine",
+    "interac" to "Interac"
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -500,7 +514,7 @@ fun ColdOnRampTab(
                         color = AegisColors.BitcoinOrange
                     )
                     Text(
-                        text = "Choose how to cash out your Cold BTC or SOL: real Fiat Off-Ramp WebViews (Transak, MoonPay, Banxa, Ramp, Guardarian, Paybis → Bank/Card/PayPal) OR a live PayMeGate Crypto Sell Checkout. After getting the provider deposit address in Hot Wallet, sign the real Mainnet spend offline right here!",
+                        text = "Choose how to cash out your Cold BTC or SOL: one of the 20 live PayMeGate payment methods (Crypto, Stripe, Card, Transak, Coinbase, Skrill, PayPal, Robinhood, Revolut, Topper, Google Pay, Apple Pay, Binance, Banxa, Blockchain.com, Particle, Cash App, Venmo, Sardine, Interac) via a real PayMeGate checkout. After getting the PayMeGate deposit address in Hot Wallet, sign the real Mainnet spend offline right here!",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.TextSecondary
                     )

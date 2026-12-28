@@ -9,7 +9,16 @@ Two separate, production-oriented Android applications built with shared, verifi
 | **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing) **and** watch-only companion for the Cold Vault (builds unsigned BTC PSBTs & Solana messages, broadcasts after Cold Vault signs) |
 | **Aegis Cold Vault** | `com.aegis.coldvault` | **NONE** (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` explicitly stripped via `tools:node="remove"` + zero networking dependencies) | Strictly air-gapped offline key generator, dual-encrypted vault, human-readable transaction verifier, and offline QR / file signer |
 
-## What's New in v1.5.0
+## What's New in v1.5.1
+
+- **Removed all non-working third-party Sell deep links** (the external Transak/MoonPay/Banxa/Ramp Network/Guardarian/Paybis sell URLs from v1.5.0 are gone from both apps).
+- **Off-Ramp / Sell now runs only on PayMeGate's 20 live payment methods**, loaded in real time from `GET https://api.paymegate.com/v1/payment-methods`:
+  `crypto`, `stripe`, `creditcard`, `transak`, `coinbase`, `skrill`, `paypal`, `robinhood`, `revolut`, `topper`, `googlepay`, `applepay`, `binance`, `banxa`, `blockchaincom`, `particle`, `cashapp`, `venmo`, `sardine`, `interac`.
+  - **Aegis Hot Wallet**: the Sell popup and `Ramp → Off-Ramp Sell` grid let the user pick one method (or all 20), asset (BTC/SOL), amount, currency and email; the app creates a real `POST /v1/orders` order and opens the returned PayMeGate checkout inside the in-app WebView (with Copy BTC/SOL and `bitcoin:`/`solana:` deep-link → Send).
+  - **Aegis Cold Vault** (still zero `INTERNET`): the offline `AEGIS-OFFRAMP:` Sell QR now picks from the same 20 PayMeGate method keys (default `crypto`).
+- Note: PayMeGate's public API does not have a bank-payout endpoint. Sell is done through PayMeGate checkout orders using these 20 methods; there is no test or simulated mode.
+
+## What's New in v1.5.0 (Sell providers superseded in v1.5.1)
 
 - **Live Off-Ramp (Sell Crypto to Fiat or PayMeGate Crypto Checkout) in Both Apps**:
   - **Aegis Hot Wallet (`Ramp → Off-Ramp Sell` & Home `Sell / Off-Ramp` button)**: Interactive **Sell Choice Popup** where users choose **Live Fiat Off-Ramp WebView** (**Transak Sell**, **MoonPay Sell**, **Banxa Sell**, **Ramp Network Sell**, **Guardarian Sell**, **Paybis Sell** — cash out BTC or SOL to Bank/ACH/SEPA/Debit Card/PayPal) **or** **PayMeGate API Crypto Sell / Settlement Checkout** (`POST /v1/orders` with `["crypto"]`).

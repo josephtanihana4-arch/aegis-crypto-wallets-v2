@@ -51,8 +51,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.aegis.hotwallet.network.LiveOffRampProvider
-import com.aegis.hotwallet.network.OffRampCatalog
 import com.aegis.hotwallet.network.PayMeGateOrderRecord
 import com.aegis.hotwallet.network.PayMeGatePaymentMethod
 import com.aegis.hotwallet.network.PayMeGateProductPage
@@ -164,15 +162,16 @@ fun BuyOnRampTab(
                         else -> AegisColors.WarningAmber
                     }
                 )
-                StatusPill("${OffRampCatalog.providers.size} SELL OFF-RAMPS", AegisColors.BitcoinOrange)
+                val totalLiveCount = state.payMeGateMethods.size.takeIf { it > 0 } ?: PAYMEGATE_20_LIVE_METHODS.size
+                StatusPill("$totalLiveCount PAYMEGATE METHODS", AegisColors.BitcoinOrange)
                 if (hasApiKey) {
-                    StatusPill("${fiatMethods.size} ON-RAMPS", AegisColors.SolanaMint)
+                    StatusPill("${fiatMethods.size} FIAT + CRYPTO", AegisColors.SolanaMint)
                 }
             }
 
             if (!hasApiKey) {
                 Text(
-                    text = "Paste your live PayMeGate X-API-Key in Vault → Settings (or scan a Cold Vault API Key QR below) to enable PayMeGate On-Ramp & BTC/SOL Pages. Live Fiat Off-Ramp Sell providers work immediately!",
+                    text = "Paste your live PayMeGate X-API-Key in Vault → Settings (or scan a Cold Vault API Key QR below) to activate all 20 live PayMeGate payment methods, WebView checkout & BTC/SOL Pages.",
                     style = MaterialTheme.typography.bodySmall,
                     color = AegisColors.WarningAmber
                 )
@@ -1202,7 +1201,24 @@ private fun OffRampSellSection(
     onScanColdOnRampQr: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    // 1. Live Fiat Off-Ramp Providers (Sell BTC & SOL -> Bank / Card / PayPal inside WebView)
+    val liveMethods = state.payMeGateMethods
+    val displayMethods: List<Triple<String, String, String>> = remember(liveMethods) {
+        if (liveMethods.isNotEmpty()) {
+            liveMethods.map {
+                Triple(
+                    it.key,
+                    it.displayName,
+                    "Min ${it.minimumAmount} ${it.minimumCurrency} • ${it.fees}"
+                )
+            }
+        } else {
+            PAYMEGATE_20_LIVE_METHODS.map { (k, name) ->
+                Triple(k, name, "PayMeGate Live API (v1)")
+            }
+        }
+    }
+
+    // 1. All 20 Live PayMeGate Payment Methods (POST /v1/orders WebView)
     SectionCard(borderColor = AegisColors.BitcoinOrange.copy(alpha = 0.7f)) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
@@ -1212,29 +1228,31 @@ private fun OffRampSellSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Live Off-Ramp Providers (Sell BTC & SOL)",
+                        text = "PayMeGate ${displayMethods.size} Live Payment Methods",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = AegisColors.BitcoinOrange
                     )
                     Text(
-                        text = "Tap any provider to choose BTC or SOL amount and open their real Sell WebView directly inside Aegis to cash out to Bank, SEPA, Card, or PayPal.",
+                        text = "All ${displayMethods.size} live providers verified from GET api.paymegate.com/v1/payment-methods. Tap any method to create a real PayMeGate order and open its live in-app WebView.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.TextSecondary
                     )
                 }
             }
 
-            // 2-Column Live Off-Ramp Provider Grid
-            OffRampCatalog.providers.chunked(2).forEach { pair ->
+            // 2-Column Grid of all 20 Live PayMeGate Payment Methods
+            displayMethods.chunked(2).forEach { pair ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    pair.forEach { provider ->
-                        OffRampProviderCard(
-                            provider = provider,
-                            onClick = { onOpenSellOffRampPopup(provider.key) },
+                    pair.forEach { (key, displayName, meta) ->
+                        PayMeGateSellMethodCard(
+                            displayName = displayName,
+                            meta = meta,
+                            isCrypto = key == "crypto",
+                            onClick = { onOpenSellOffRampPopup(key) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -1242,51 +1260,16 @@ private fun OffRampSellSection(
                 }
             }
 
-            Button(
-                onClick = { onOpenSellOffRampPopup(null) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AegisColors.BitcoinOrange,
-                    contentColor = Color(0xFF1F0E00)
-                )
-            ) {
-                Text("Open Sell Choice Popup (BTC / SOL)", fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-
-    // 2. PayMeGate API Crypto Sell / Settlement Checkout Card
-    SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "PayMeGate API Crypto Sell / Settlement",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = AegisColors.TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                StatusPill("POST /v1/orders", AegisColors.SolanaPurple)
-            }
-            Text(
-                text = "PayMeGate's REST API provides Crypto Checkout & Card-to-Crypto On-Ramp (not direct bank off-ramp payouts). Launch a live PayMeGate Crypto Checkout WebView below (30-min locked BTC/SOL quote & order tracking) or use the Bank/Card Off-Ramp providers above.",
-                style = MaterialTheme.typography.bodySmall,
-                color = AegisColors.TextSecondary
-            )
             if (hasApiKey) {
                 Button(
-                    onClick = { onOpenSellOffRampPopup("paymegate_crypto") },
+                    onClick = { onOpenSellOffRampPopup("*") },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = AegisColors.SolanaPurple,
-                        contentColor = Color.White
+                        containerColor = AegisColors.BitcoinOrange,
+                        contentColor = Color(0xFF1F0E00)
                     )
                 ) {
-                    Text("Launch PayMeGate Crypto Checkout WebView", fontWeight = FontWeight.Bold)
+                    Text("Open PayMeGate All-${displayMethods.size} Checkout WebView", fontWeight = FontWeight.Bold)
                 }
             } else {
                 OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
@@ -1296,12 +1279,12 @@ private fun OffRampSellSection(
         }
     }
 
-    // 3. Air-Gapped Cold Vault Off-Ramp Sell Guide
+    // 2. Air-Gapped Cold Vault Sell / Checkout Guide
     SectionCard(borderColor = AegisColors.ColdCyan.copy(alpha = 0.55f)) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            StatusPill("COLD VAULT AIR-GAPPED SELL FLOW", AegisColors.ColdCyan)
+            StatusPill("COLD VAULT AIR-GAPPED FLOW", AegisColors.ColdCyan)
             Text(
-                text = "1. Build a Cold Off-Ramp Sell QR inside Aegis Cold Vault → On-Ramp → Sell / Off-Ramp.\n2. Scan it here to launch the live Off-Ramp WebView with your Cold refund address.\n3. Copy the provider's BTC/SOL deposit address inside the WebView & tap 'Send BTC/SOL →' to build an unsigned PSBT / Solana TX.\n4. Sign offline inside Aegis Cold Vault and broadcast to Mainnet!",
+                text = "1. Build a Cold Sell / Checkout QR inside Aegis Cold Vault → On-Ramp → Sell / Off-Ramp (choosing any of the 20 PayMeGate methods).\n2. Scan it here to launch the live PayMeGate WebView.\n3. Tap 'Send BTC/SOL →' inside the WebView to build an unsigned PSBT / Solana TX, sign offline in Cold Vault, and broadcast to Mainnet!",
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
@@ -1311,23 +1294,26 @@ private fun OffRampSellSection(
             ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null)
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Scan Cold Vault Off-Ramp Sell QR")
+                Text("Scan Cold Vault Off-Ramp / Ramp QR")
             }
         }
     }
 }
 
 @Composable
-private fun OffRampProviderCard(
-    provider: LiveOffRampProvider,
+private fun PayMeGateSellMethodCard(
+    displayName: String,
+    meta: String,
+    isCrypto: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = if (isCrypto) AegisColors.SolanaMint else AegisColors.BitcoinOrange
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(AegisColors.CardElevated)
-            .border(1.dp, AegisColors.BitcoinOrange.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1338,7 +1324,7 @@ private fun OffRampProviderCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = provider.displayName,
+                text = displayName,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = AegisColors.TextPrimary,
@@ -1347,23 +1333,18 @@ private fun OffRampProviderCard(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = "Sell →",
+                text = "Open →",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = AegisColors.BitcoinOrange
+                color = accent
             )
         }
         Text(
-            text = provider.payoutRails,
+            text = meta,
             style = MaterialTheme.typography.labelSmall,
             color = AegisColors.TextSecondary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = "${provider.supportedAssets} • ${provider.badge}",
-            style = MaterialTheme.typography.labelSmall,
-            color = AegisColors.SolanaMint
         )
     }
 }

@@ -378,19 +378,16 @@ fun HotWalletApp(
         if (state.showSellOffRampModal) {
             SellOffRampPopup(
                 state = state,
-                onLaunchFiatOffRamp = { provider, asset, amt, cur ->
-                    viewModel.launchFiatOffRampWebView(provider, asset, amt, cur)
-                },
-                onCreatePayMeGateCryptoSellOrder = { fiatAmt, cur, email, asset ->
+                onCreatePayMeGateSellOrder = { fiatAmt, cur, methodKeys, email, asset ->
                     viewModel.createPayMeGateOnRampOrder(
                         amountDecimal = fiatAmt,
                         currency = cur,
-                        paymentMethodsKeys = listOf("crypto"),
+                        paymentMethodsKeys = methodKeys,
                         customerEmail = email,
                         customerFullName = "",
                         targetAsset = asset,
                         autoSyncBtcAndSol = false,
-                        customDescription = "Aegis ${asset.name} Crypto Sell / Settlement ($fiatAmt $cur)",
+                        customDescription = "Aegis ${asset.name} PayMeGate Sell / Checkout ($fiatAmt $cur)",
                         openWebViewImmediately = true
                     )
                 },
@@ -825,7 +822,7 @@ private fun PortfolioTab(
                         color = AegisColors.TextPrimary
                     )
                     Text(
-                        text = "Buy via ${state.fiatOnRampMethods.size.takeIf { it > 0 } ?: 19} On-Ramps / Crypto WebView, Sell BTC & SOL to Bank/Card (Transak, MoonPay, Banxa, Ramp, PayMeGate), or create BTC/SOL Pages",
+                        text = "Buy via ${state.fiatOnRampMethods.size.takeIf { it > 0 } ?: 19} On-Ramps / Crypto WebView, Sell BTC & SOL via 20 live PayMeGate payment methods, or create BTC/SOL Pages",
                         style = MaterialTheme.typography.labelSmall,
                         color = AegisColors.TextSecondary
                     )

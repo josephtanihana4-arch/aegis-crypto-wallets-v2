@@ -102,8 +102,8 @@ object AirGapProtocol {
     /**
      * Air-gapped Cold Vault Off-Ramp (Sell Crypto) Handoff Request.
      * Generated 100% offline inside Aegis Cold Vault (zero internet permission) and scanned
-     * by Aegis Hot Wallet to launch live Off-Ramp Sell WebViews (Transak, MoonPay, Banxa,
-     * Ramp, Guardarian, Paybis) or PayMeGate Crypto Sell/Settlement Checkout.
+     * by Aegis Hot Wallet to launch a live PayMeGate Sell / Checkout WebView (POST /v1/orders)
+     * using one of PayMeGate's 20 live payment methods.
      */
     @Serializable
     data class ColdOffRampRequestPayload(
@@ -119,7 +119,7 @@ object AirGapProtocol {
         val fiatCurrency: String = "USD",
         val fiatAmountTarget: String = "100.00",
         val offRampMode: String = "FIAT_OFFRAMP_PROVIDER", // "FIAT_OFFRAMP_PROVIDER" or "PAYMEGATE_CRYPTO_ORDER"
-        val preferredProviderKey: String = "transak", // "transak", "moonpay", "banxa", "ramp", "guardarian", "paybis", "paymegate_crypto"
+        val preferredProviderKey: String = "crypto", // any PayMeGate GET /v1/payment-methods key, e.g. "crypto", "stripe", "paypal", "revolut"
         val ed25519ProofSignatureBase58: String = ""
     )
 

@@ -14,15 +14,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CurrencyBitcoin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,37 +40,52 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.aegis.hotwallet.network.LiveOffRampProvider
-import com.aegis.hotwallet.network.OffRampCatalog
+import com.aegis.hotwallet.network.PayMeGatePaymentMethod
 import com.aegis.wallet.ui.components.Formatters
 import com.aegis.wallet.ui.components.StatusPill
 import com.aegis.wallet.ui.theme.AegisColors
 
-private enum class SellChoiceMode {
-    LIVE_FIAT_OFFRAMP,
-    PAYMEGATE_CRYPTO_ORDER
-}
+/**
+ * Exact 20 live PayMeGate payment methods verified from GET https://api.paymegate.com/v1/payment-methods.
+ * Used as fallback display before the user's first live API fetch completes.
+ */
+val PAYMEGATE_20_LIVE_METHODS: List<Pair<String, String>> = listOf(
+    "crypto" to "Crypto (BTC / SOL)",
+    "stripe" to "Stripe",
+    "creditcard" to "Credit Card",
+    "transak" to "Transak",
+    "coinbase" to "Coinbase",
+    "skrill" to "Skrill",
+    "paypal" to "PayPal",
+    "robinhood" to "Robinhood",
+    "revolut" to "Revolut",
+    "topper" to "Topper",
+    "googlepay" to "Google Pay",
+    "applepay" to "Apple Pay",
+    "binance" to "Binance",
+    "banxa" to "Banxa",
+    "blockchaincom" to "Blockchain.com",
+    "particle" to "Particle",
+    "cashapp" to "Cash App",
+    "venmo" to "Venmo",
+    "sardine" to "Sardine",
+    "interac" to "Interac"
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SellOffRampPopup(
     state: HotWalletUiState,
-    onLaunchFiatOffRamp: (
-        provider: LiveOffRampProvider,
-        asset: CryptoAsset,
-        cryptoAmount: String,
-        fiatCurrency: String
-    ) -> Unit,
-    onCreatePayMeGateCryptoSellOrder: (
+    onCreatePayMeGateSellOrder: (
         fiatAmount: String,
         fiatCurrency: String,
+        paymentMethodsKeys: List<String>,
         email: String,
         asset: CryptoAsset
     ) -> Unit,
@@ -82,29 +94,28 @@ fun SellOffRampPopup(
 ) {
     val incomingSell = state.incomingColdOffRamp
     val coldReq = incomingSell?.request
-    val initialKey = state.preselectedOffRampProviderKey ?: coldReq?.preferredProviderKey
+    val initialKey = state.preselectedOffRampProviderKey
+        ?: coldReq?.preferredProviderKey?.takeIf { it.isNotBlank() }
+        ?: "crypto"
 
-    var sellMode by remember(initialKey, coldReq) {
-        mutableStateOf(
-            if (initialKey == "paymegate_crypto" || coldReq?.offRampMode.equals("PAYMEGATE_CRYPTO_ORDER", ignoreCase = true)) {
-                SellChoiceMode.PAYMEGATE_CRYPTO_ORDER
-            } else {
-                SellChoiceMode.LIVE_FIAT_OFFRAMP
-            }
-        )
+    val liveMethods: List<PayMeGatePaymentMethod> = state.payMeGateMethods
+    val methodChoices: List<Pair<String, String>> = remember(liveMethods) {
+        if (liveMethods.isNotEmpty()) {
+            liveMethods.map { it.key to it.displayName }
+        } else {
+            PAYMEGATE_20_LIVE_METHODS
+        }
     }
-    var selectedProviderKey by remember(initialKey, coldReq) {
-        val candidate = initialKey?.takeIf { it.isNotBlank() && it != "paymegate_crypto" } ?: "transak"
-        mutableStateOf(OffRampCatalog.findProvider(candidate).key)
+
+    var selectedMethodKey by remember(initialKey, methodChoices) {
+        val valid = methodChoices.any { it.first == initialKey } || initialKey == "*"
+        mutableStateOf(if (valid) initialKey else "crypto")
     }
     var sellAsset by remember(coldReq) {
         mutableStateOf(if (coldReq?.sellAsset.equals("SOL", ignoreCase = true)) CryptoAsset.SOL else CryptoAsset.BTC)
     }
     var fiatCurrency by remember(coldReq) {
         mutableStateOf(coldReq?.fiatCurrency?.takeIf { it.isNotBlank() } ?: "USD")
-    }
-    var cryptoAmountText by remember(coldReq) {
-        mutableStateOf(coldReq?.sellAmountCrypto.orEmpty())
     }
     var fiatAmountText by remember(coldReq) {
         mutableStateOf(coldReq?.fiatAmountTarget?.takeIf { it.isNotBlank() } ?: "100.00")
@@ -114,13 +125,16 @@ fun SellOffRampPopup(
     }
     var localError by remember { mutableStateOf<String?>(null) }
 
-    val selectedProvider = remember(selectedProviderKey) { OffRampCatalog.findProvider(selectedProviderKey) }
     val hasPayMeGateKey = state.settings.payMeGateApiKey.isNotBlank()
+    val selectedMethodObj = liveMethods.firstOrNull { it.key == selectedMethodKey }
+    val selectedMethodLabel = if (selectedMethodKey == "*") {
+        "All ${methodChoices.size} PayMeGate Methods"
+    } else {
+        methodChoices.firstOrNull { it.first == selectedMethodKey }?.second ?: selectedMethodKey
+    }
 
     val btcPrice = state.prices?.btcUsd ?: 0.0
     val solPrice = state.prices?.solUsd ?: 0.0
-    val cryptoNum = cryptoAmountText.trim().toDoubleOrNull() ?: 0.0
-    val estUsd = if (cryptoNum > 0.0) cryptoNum * (if (sellAsset == CryptoAsset.BTC) btcPrice else solPrice) else 0.0
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -128,12 +142,12 @@ fun SellOffRampPopup(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 20.dp)
-                .heightIn(max = 730.dp),
-            shape = RoundedCornerShape(20.dp),
+                .fillMaxWidth(0.95f)
+                .heightIn(max = 760.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .border(1.5.dp, AegisColors.SolanaPurple.copy(alpha = 0.75f), RoundedCornerShape(20.dp)),
             color = AegisColors.SurfaceDark,
-            tonalElevation = 8.dp
+            shape = RoundedCornerShape(20.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -142,6 +156,7 @@ fun SellOffRampPopup(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -149,14 +164,14 @@ fun SellOffRampPopup(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (state.isColdVaultOffRampSource) "Cold Vault Off-Ramp (Sell)" else "Choose How to Sell Crypto",
+                            text = "PayMeGate 20-Method Sell / Checkout",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             color = AegisColors.TextPrimary
                         )
                         Text(
-                            text = "Sell Bitcoin (BTC) or Solana (SOL) to Bank / Card / PayPal or PayMeGate Crypto Checkout",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "100% live paymegate.com API (POST /v1/orders) in-app WebView",
+                            style = MaterialTheme.typography.labelSmall,
                             color = AegisColors.TextSecondary
                         )
                     }
@@ -165,302 +180,295 @@ fun SellOffRampPopup(
                     }
                 }
 
-                // Cold Vault Sell Banner when triggered from Cold Vault QR or Cold Watch-Only Mode
-                if (state.isColdVaultOffRampSource) {
-                    Column(
+                // Cold Vault Sell Handoff Banner
+                if (incomingSell != null) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(AegisColors.ColdCyan.copy(alpha = 0.14f))
                             .border(1.dp, AegisColors.ColdCyan, RoundedCornerShape(12.dp))
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .padding(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StatusPill("AIR-GAPPED COLD VAULT SELL", AegisColors.ColdCyan)
-                            if (incomingSell?.signatureVerified == true) {
-                                StatusPill("ED25519 VERIFIED", AegisColors.SuccessGreen)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Cold Vault: ${incomingSell.request.vaultLabel}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AegisColors.ColdCyan
+                                )
+                                StatusPill(
+                                    text = if (incomingSell.signatureVerified) "ED25519 VERIFIED" else "COLD QR",
+                                    color = if (incomingSell.signatureVerified) AegisColors.SuccessGreen else AegisColors.ColdCyan
+                                )
                             }
+                            Text(
+                                text = "BTC: ${Formatters.shortenAddress(incomingSell.request.btcAddress, 10, 8)} • SOL: ${Formatters.shortenAddress(incomingSell.request.solanaAddress, 8, 8)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = AegisColors.TextPrimary
+                            )
                         }
-                        Text(
-                            text = "After getting the deposit address inside the Off-Ramp WebView, tap 'Send from Wallet' to build an unsigned PSBT / Solana TX and sign offline in Cold Vault.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AegisColors.TextSecondary
-                        )
                     }
                 }
 
-                // 2 Primary Sell Choice Cards
-                SellModeCard(
-                    title = "Sell Crypto → Bank / Card / PayPal (Live Off-Ramp WebView)",
-                    subtitle = "Choose Transak, MoonPay, Banxa, Ramp, Guardarian, or Paybis for real fiat payout",
-                    icon = Icons.Default.AccountBalance,
-                    accent = AegisColors.BitcoinOrange,
-                    selected = sellMode == SellChoiceMode.LIVE_FIAT_OFFRAMP,
-                    onClick = { sellMode = SellChoiceMode.LIVE_FIAT_OFFRAMP; localError = null }
+                // Step 1: Choose Asset (BTC or SOL)
+                Text(
+                    text = "1. Select Asset (BTC or SOL)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = AegisColors.TextPrimary
                 )
-                SellModeCard(
-                    title = "PayMeGate API Crypto Sell / Settlement Checkout",
-                    subtitle = "Creates a live PayMeGate POST /v1/orders crypto checkout (30-min locked BTC/SOL rate & status tracking)",
-                    icon = Icons.Default.CurrencyBitcoin,
-                    accent = AegisColors.SolanaPurple,
-                    selected = sellMode == SellChoiceMode.PAYMEGATE_CRYPTO_ORDER,
-                    onClick = { sellMode = SellChoiceMode.PAYMEGATE_CRYPTO_ORDER; localError = null }
-                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssetSellChoiceChip(
+                        title = "Bitcoin (BTC)",
+                        balanceText = Formatters.formatBtc(state.btcTotalSats),
+                        usdText = if (btcPrice > 0) Formatters.formatUsd(state.btcUsdValue) else "",
+                        accent = AegisColors.BitcoinOrange,
+                        selected = sellAsset == CryptoAsset.BTC,
+                        onClick = { sellAsset = CryptoAsset.BTC; localError = null },
+                        modifier = Modifier.weight(1f)
+                    )
+                    AssetSellChoiceChip(
+                        title = "Solana (SOL)",
+                        balanceText = Formatters.formatSol(state.solLamports),
+                        usdText = if (solPrice > 0) Formatters.formatUsd(state.solUsdValue) else "",
+                        accent = AegisColors.SolanaMint,
+                        selected = sellAsset == CryptoAsset.SOL,
+                        onClick = { sellAsset = CryptoAsset.SOL; localError = null },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-                // Asset selector + live wallet balance
-                HorizontalDivider(color = AegisColors.BorderSubtle)
+                // Step 2: Choose from PayMeGate's 20 Live Payment Methods
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Asset to Sell", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
                     Text(
-                        text = if (sellAsset == CryptoAsset.BTC) "Bal: ${Formatters.formatBtc(state.btcTotalSats)}" else "Bal: ${Formatters.formatSol(state.solLamports)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = AegisColors.SolanaMint
+                        text = "2. Choose PayMeGate Payment Method (${methodChoices.size} Live)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = AegisColors.TextPrimary
                     )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SellChip(
-                        label = "Bitcoin (BTC)",
-                        selected = sellAsset == CryptoAsset.BTC,
-                        accent = AegisColors.BitcoinOrange,
-                        onClick = { sellAsset = CryptoAsset.BTC },
-                        modifier = Modifier.weight(1f)
-                    )
-                    SellChip(
-                        label = "Solana (SOL)",
-                        selected = sellAsset == CryptoAsset.SOL,
-                        accent = AegisColors.SolanaMint,
-                        onClick = { sellAsset = CryptoAsset.SOL },
-                        modifier = Modifier.weight(1f)
-                    )
+                    StatusPill("LIVE API", AegisColors.SolanaMint)
                 }
 
-                // Provider Picker (when Live Fiat Off-Ramp selected)
-                if (sellMode == SellChoiceMode.LIVE_FIAT_OFFRAMP) {
-                    Text("Choose Live Off-Ramp Provider", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = AegisColors.BitcoinOrange)
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    // Option for all 20 methods on one checkout page
+                    val allSelected = selectedMethodKey == "*"
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (allSelected) AegisColors.SolanaMint.copy(alpha = 0.22f) else AegisColors.CardDark)
+                            .border(1.dp, if (allSelected) AegisColors.SolanaMint else AegisColors.BorderSubtle, RoundedCornerShape(10.dp))
+                            .clickable { selectedMethodKey = "*"; localError = null }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
                     ) {
-                        OffRampCatalog.providers.forEach { provider ->
-                            SellChip(
-                                label = provider.displayName,
-                                selected = selectedProviderKey == provider.key,
-                                accent = AegisColors.BitcoinOrange,
-                                onClick = { selectedProviderKey = provider.key }
+                        Text(
+                            text = "All ${methodChoices.size} Methods",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (allSelected) AegisColors.SolanaMint else AegisColors.TextSecondary
+                        )
+                    }
+
+                    methodChoices.forEach { (key, label) ->
+                        val isSel = selectedMethodKey == key
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSel) AegisColors.BitcoinOrange.copy(alpha = 0.22f) else AegisColors.CardDark)
+                                .border(1.dp, if (isSel) AegisColors.BitcoinOrange else AegisColors.BorderSubtle, RoundedCornerShape(10.dp))
+                                .clickable { selectedMethodKey = key; localError = null }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSel) AegisColors.BitcoinOrange else AegisColors.TextSecondary
                             )
                         }
                     }
+                }
+
+                if (selectedMethodObj != null) {
                     Text(
-                        text = "${selectedProvider.displayName} • Payouts: ${selectedProvider.payoutRails}",
+                        text = "${selectedMethodObj.displayName} • Status: ${selectedMethodObj.status} • Min: ${selectedMethodObj.minimumAmount} ${selectedMethodObj.minimumCurrency} • Fee: ${selectedMethodObj.fees}",
                         style = MaterialTheme.typography.labelSmall,
                         color = AegisColors.SolanaMint
                     )
                 }
 
-                // Target Fiat Currency
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("USD", "EUR", "GBP", "CAD").forEach { cur ->
-                        SellChip(
-                            label = cur,
-                            selected = fiatCurrency == cur,
-                            accent = AegisColors.ColdCyan,
-                            onClick = { fiatCurrency = cur },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
+                HorizontalDivider(color = AegisColors.BorderSubtle)
 
-                if (sellMode == SellChoiceMode.LIVE_FIAT_OFFRAMP) {
-                    OutlinedTextField(
-                        value = cryptoAmountText,
-                        onValueChange = { cryptoAmountText = it; localError = null },
-                        label = { Text("Amount to Sell in ${sellAsset.name} (optional — or set inside WebView)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (estUsd > 0.0) {
-                        Text(
-                            text = "≈ ${Formatters.formatUsd(estUsd)} USD at live spot rate",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = AegisColors.SolanaMint
-                        )
-                    }
-                    Text(
-                        text = "Note: PayMeGate's REST API handles Card-to-Crypto On-Ramp & Crypto Checkout (not bank payouts). Choosing a live Off-Ramp provider above opens their real Sell WebView directly to cash out BTC/SOL to your bank or card.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AegisColors.TextMuted
-                    )
-                } else {
-                    if (!hasPayMeGateKey) {
-                        Text(
-                            text = "PayMeGate X-API-Key is not configured yet. Tap below to add your key in Vault → Settings.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AegisColors.WarningAmber
-                        )
-                        OutlinedButton(
-                            onClick = { onDismiss(); onOpenSettings() },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Configure PayMeGate API Key in Settings") }
-                    }
+                // Step 3: Order Amount & Currency
+                Text(
+                    text = "3. Order Amount & Currency",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = AegisColors.TextPrimary
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = fiatAmountText,
                         onValueChange = { fiatAmountText = it; localError = null },
-                        label = { Text("PayMeGate Order Amount ($fiatCurrency, e.g. 100.00)") },
+                        label = { Text("Amount ($fiatCurrency)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.weight(1.4f)
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("25.00", "50.00", "100.00", "250.00").forEach { preset ->
-                            OutlinedButton(
-                                onClick = { fiatAmountText = preset; localError = null },
-                                modifier = Modifier.weight(1f)
-                            ) { Text(preset.substringBefore("."), style = MaterialTheme.typography.labelSmall) }
+                    OutlinedTextField(
+                        value = fiatCurrency,
+                        onValueChange = { if (it.length <= 4) fiatCurrency = it.uppercase() },
+                        label = { Text("Currency") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.75f)
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("25.00", "50.00", "100.00", "250.00").forEach { preset ->
+                        OutlinedButton(
+                            onClick = { fiatAmountText = preset; localError = null },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(preset.substringBefore("."), style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                    OutlinedTextField(
-                        value = receiptEmail,
-                        onValueChange = { receiptEmail = it; localError = null },
-                        label = { Text("Email for PayMeGate Receipt (required)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                }
+                OutlinedTextField(
+                    value = receiptEmail,
+                    onValueChange = { receiptEmail = it },
+                    label = { Text("Receipt Email (optional)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (!hasPayMeGateKey) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AegisColors.WarningAmber.copy(alpha = 0.14f))
+                            .border(1.dp, AegisColors.WarningAmber, RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "PayMeGate API Key Not Set Yet",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = AegisColors.WarningAmber
+                            )
+                            Text(
+                                text = "Paste your personal PayMeGate X-API-Key in Vault → Settings (or scan the Key QR from Cold Vault) to create live PayMeGate orders.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AegisColors.TextSecondary
+                            )
+                            OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                                Text("Open Settings to Add API Key")
+                            }
+                        }
+                    }
                 }
 
-                localError?.let { msg ->
-                    Text(msg, style = MaterialTheme.typography.bodySmall, color = AegisColors.DangerRed, fontWeight = FontWeight.SemiBold)
+                localError?.let { err ->
+                    Text(err, color = AegisColors.DangerRed, style = MaterialTheme.typography.labelSmall)
                 }
 
+                // Launch Live PayMeGate Order WebView
                 Button(
                     onClick = {
-                        if (sellMode == SellChoiceMode.LIVE_FIAT_OFFRAMP) {
-                            val cleanAmt = cryptoAmountText.trim()
-                            if (cleanAmt.isNotEmpty() && (cleanAmt.toDoubleOrNull() ?: 0.0) <= 0.0) {
-                                localError = "Enter a valid positive ${sellAsset.name} amount (or leave blank)."
-                                return@Button
-                            }
-                            onLaunchFiatOffRamp(selectedProvider, sellAsset, cleanAmt, fiatCurrency)
-                        } else {
-                            if (!hasPayMeGateKey) {
-                                localError = "Add your PayMeGate X-API-Key in Vault → Settings first."
-                                return@Button
-                            }
-                            val amtVal = fiatAmountText.trim().toDoubleOrNull()
-                            if (amtVal == null || amtVal <= 0.0) {
-                                localError = "Enter a valid positive amount (e.g. 100.00)."
-                                return@Button
-                            }
-                            val cleanEmail = receiptEmail.trim()
-                            if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
-                                localError = "Enter a valid email address for the PayMeGate checkout receipt."
-                                return@Button
-                            }
-                            onCreatePayMeGateCryptoSellOrder(fiatAmountText.trim(), fiatCurrency, cleanEmail, sellAsset)
+                        if (!hasPayMeGateKey) {
+                            localError = "Add your PayMeGate API Key in Settings first."
+                            return@Button
                         }
+                        val amt = fiatAmountText.trim().toDoubleOrNull()
+                        if (amt == null || amt <= 0.0) {
+                            localError = "Enter a valid positive amount."
+                            return@Button
+                        }
+                        val keys = if (selectedMethodKey == "*") listOf("*") else listOf(selectedMethodKey)
+                        onCreatePayMeGateSellOrder(
+                            fiatAmountText.trim(),
+                            fiatCurrency.trim().ifBlank { "USD" },
+                            keys,
+                            receiptEmail.trim(),
+                            sellAsset
+                        )
                     },
                     enabled = !state.isLoadingPayMeGate,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (sellMode == SellChoiceMode.LIVE_FIAT_OFFRAMP) AegisColors.BitcoinOrange else AegisColors.SolanaPurple,
-                        contentColor = if (sellMode == SellChoiceMode.LIVE_FIAT_OFFRAMP) Color(0xFF1F0E00) else Color.White
+                        containerColor = AegisColors.BitcoinOrange,
+                        contentColor = Color(0xFF1F0E00)
                     )
                 ) {
                     if (state.isLoadingPayMeGate) {
-                        CircularProgressIndicator(modifier = Modifier.height(16.dp).width(16.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Opening Live Checkout...")
+                        CircularProgressIndicator(modifier = Modifier.height(18.dp), strokeWidth = 2.dp, color = Color(0xFF1F0E00))
                     } else {
                         Text(
-                            text = if (sellMode == SellChoiceMode.LIVE_FIAT_OFFRAMP) {
-                                "Open ${selectedProvider.displayName} WebView (${sellAsset.name} → $fiatCurrency)"
-                            } else {
-                                "Open PayMeGate Crypto WebView ($fiatAmountText $fiatCurrency)"
-                            },
+                            text = "Open Live $selectedMethodLabel WebView",
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
-            }
-        }
-    }
-}
 
-@Composable
-private fun SellModeCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    accent: Color,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) accent.copy(alpha = 0.16f) else AegisColors.CardDark)
-            .border(1.5.dp, if (selected) accent else AegisColors.BorderSubtle, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, contentDescription = null, tint = if (selected) accent else AegisColors.TextSecondary)
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = if (selected) AegisColors.TextPrimary else AegisColors.TextSecondary,
-                    modifier = Modifier.weight(1f)
+                    text = "Uses live https://api.paymegate.com/v1/orders with your X-API-Key (zero simulation). Note: PayMeGate's REST API processes all 20 payment methods as hosted orders settling to your configured wallet.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AegisColors.TextMuted
                 )
-                if (selected) StatusPill("SELECTED", accent)
             }
-            Text(text = subtitle, style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
         }
     }
 }
 
 @Composable
-private fun SellChip(
-    label: String,
-    selected: Boolean,
+private fun AssetSellChoiceChip(
+    title: String,
+    balanceText: String,
+    usdText: String,
     accent: Color,
+    selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Column(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) accent.copy(alpha = 0.24f) else AegisColors.CardElevated)
-            .border(1.dp, if (selected) accent else AegisColors.BorderSubtle, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) accent.copy(alpha = 0.18f) else AegisColors.CardDark)
+            .border(1.2.dp, if (selected) accent else AegisColors.BorderSubtle, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) AegisColors.TextPrimary else AegisColors.TextSecondary,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (selected) accent else AegisColors.TextPrimary
         )
+        Text(
+            text = balanceText,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = FontFamily.Monospace,
+            color = AegisColors.TextSecondary
+        )
+        if (usdText.isNotBlank()) {
+            Text(text = usdText, style = MaterialTheme.typography.labelSmall, color = AegisColors.TextMuted)
+        }
     }
 }

@@ -11,9 +11,7 @@ import com.aegis.hotwallet.data.SavedAddress
 import com.aegis.hotwallet.network.BitcoinMainnetApi
 import com.aegis.hotwallet.network.BitcoinMempoolScanResult
 import com.aegis.hotwallet.network.BitcoinTxRecord
-import com.aegis.hotwallet.network.LiveOffRampProvider
 import com.aegis.hotwallet.network.LiveSpotPrices
-import com.aegis.hotwallet.network.OffRampCatalog
 import com.aegis.hotwallet.network.PayMeGateApi
 import com.aegis.hotwallet.network.PayMeGateOrderRecord
 import com.aegis.hotwallet.network.PayMeGatePaymentMethod
@@ -1043,48 +1041,20 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openSellOffRampPopup(preselectedProviderKey: String? = null) {
+        val current = _state.value
         _state.update {
             it.copy(
                 showSellOffRampModal = true,
                 preselectedOffRampProviderKey = preselectedProviderKey
             )
         }
+        if (current.settings.payMeGateApiKey.isNotBlank() && current.payMeGateMethods.isEmpty() && !current.isLoadingPayMeGate) {
+            refreshPayMeGate(false)
+        }
     }
 
     fun dismissSellOffRampPopup() {
         _state.update { it.copy(showSellOffRampModal = false, preselectedOffRampProviderKey = null) }
-    }
-
-    fun launchFiatOffRampWebView(
-        provider: LiveOffRampProvider,
-        asset: CryptoAsset,
-        cryptoAmount: String,
-        fiatCurrency: String
-    ) {
-        val s = _state.value
-        val refundAddr = if (asset == CryptoAsset.BTC) s.effectiveOffRampBtcAddress else s.effectiveOffRampSolAddress
-        val sellUrl = OffRampCatalog.buildSellUrl(
-            providerKey = provider.key,
-            assetCode = asset.name,
-            fiatCurrency = fiatCurrency,
-            cryptoAmount = cryptoAmount,
-            refundWalletAddress = refundAddr
-        )
-        val sourcePrefix = if (s.isColdVaultOffRampSource) "Cold Vault • " else ""
-        _state.update {
-            it.copy(
-                showSellOffRampModal = false,
-                preselectedOffRampProviderKey = null,
-                activeWebCheckout = ActiveWebCheckout(
-                    title = "${sourcePrefix}${provider.displayName} (${asset.name} → $fiatCurrency)",
-                    subtitle = provider.payoutRails,
-                    url = sellUrl,
-                    modeBadge = "OFF-RAMP SELL",
-                    quickSendAsset = asset
-                ),
-                statusBanner = "Opened live ${provider.displayName} Off-Ramp WebView. Copy the provider's ${asset.name} deposit address & tap 'Send ${asset.name} →'!"
-            )
-        }
     }
 
     fun importColdOffRampRequest(rawText: String, onOpenOffRampTab: () -> Unit = {}) {
