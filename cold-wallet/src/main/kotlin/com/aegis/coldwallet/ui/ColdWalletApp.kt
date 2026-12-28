@@ -522,6 +522,8 @@ private fun ColdSignTab(
     onExportSignedFile: (SignedOfflineOutput) -> Unit,
     onResetFlow: () -> Unit
 ) {
+    FirebaseGoogleSignInCard()
+
     val signedOut = state.signedOutput
     if (signedOut != null) {
         SectionCard(borderColor = AegisColors.SuccessGreen) {

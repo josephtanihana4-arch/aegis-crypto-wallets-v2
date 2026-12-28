@@ -778,6 +778,8 @@ private fun PortfolioTab(
     onOpenAddresses: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
+    FirebaseGoogleSignInCard()
+
     SectionCard(borderColor = AegisColors.BorderSubtle) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(

@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "513893280002",
+    "project_id": "aegis-10f22",
+    "storage_bucket": "aegis-10f22.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:513893280002:android:be97dc74f87a05c19efa1b",
+        "android_client_info": {
+          "package_name": "com.aegis.coldvault"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCQU5OkT5FD8JGNuXcflsHNNA_k70uAnro"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:513893280002:android:668fec0d8cb211259efa1b",
+        "android_client_info": {
+          "package_name": "com.aegis.hotwallet"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCQU5OkT5FD8JGNuXcflsHNNA_k70uAnro"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
