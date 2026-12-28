@@ -277,30 +277,48 @@ fun BuyOnRampTab(
                 }
             }
 
-            // Live ChangeNOW On-Ramp, Off-Ramp & Swap Pay Terminal (with official ChangeNOW & PayMeGate logos)
-            OutlinedButton(
-                onClick = {
-                    onOpenInAppCheckout(
-                        "ChangeNOW On-Ramp & Off-Ramp",
-                        "Live Fiat Buy / Sell & BTC ↔ SOL Swap Terminal",
-                        com.aegis.hotwallet.BuildConfig.CHANGENOW_WIDGET_URL,
-                        null,
-                        null
+            // Live ChangeNOW On-Ramp (Buy) + Off-Ramp (Sell) side-by-side with official ChangeNOW logo
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        onOpenInAppCheckout(
+                            "ChangeNOW On-Ramp (Buy Crypto)",
+                            "Live Fiat-to-Crypto On-Ramp (BTC / SOL)",
+                            com.aegis.hotwallet.BuildConfig.CHANGENOW_ONRAMP_URL,
+                            null,
+                            null
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Image(
+                        painter = painterResource(id = UiSharedR.drawable.ic_provider_changenow),
+                        contentDescription = "ChangeNOW",
+                        modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
                     )
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Image(
-                    painter = painterResource(id = UiSharedR.drawable.ic_provider_changenow),
-                    contentDescription = "ChangeNOW",
-                    modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp))
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "ChangeNOW Live On-Ramp / Off-Ramp / Swap",
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.labelSmall
-                )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("ChangeNOW Buy", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onOpenInAppCheckout(
+                            "ChangeNOW Off-Ramp (Sell Crypto)",
+                            "Live Crypto-to-Fiat Off-Ramp (BTC / SOL)",
+                            com.aegis.hotwallet.BuildConfig.CHANGENOW_OFFRAMP_URL,
+                            null,
+                            null
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Image(
+                        painter = painterResource(id = UiSharedR.drawable.ic_provider_changenow),
+                        contentDescription = "ChangeNOW",
+                        modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("ChangeNOW Sell", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
             }
 
             // Missing BTC or SOL Payout Wallet Alert on PayMeGate

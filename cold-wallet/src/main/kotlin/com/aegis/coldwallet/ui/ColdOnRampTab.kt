@@ -90,7 +90,7 @@ fun ColdOnRampTab(
         currency: String,
         email: String
     ) -> Unit,
-    onOpenChangeNowTerminal: () -> Unit = {},
+    onOpenChangeNowTerminal: (Boolean) -> Unit = {},
     onOpenSettings: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
@@ -423,11 +423,19 @@ fun ColdOnRampTab(
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
-            OutlinedButton(
-                onClick = onOpenChangeNowTerminal,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Open ChangeNOW Live On-Ramp / Off-Ramp / Swap", fontWeight = FontWeight.Bold)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onOpenChangeNowTerminal(false) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("ChangeNOW Buy", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedButton(
+                    onClick = { onOpenChangeNowTerminal(true) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("ChangeNOW Sell", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
     }

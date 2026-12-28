@@ -13,8 +13,8 @@ android {
         applicationId = "com.aegis.hotwallet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.12.0"
+        versionCode = 19
+        versionName = "1.13.0"
 
         val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
             .replace("\\", "\\\\")
@@ -36,6 +36,8 @@ android {
             "CHANGENOW_WIDGET_URL",
             "\"https://changenow.io/embeds/exchange-widget/v2/widget.html?FAQ=false&amount=50&amountFiat=50&backgroundColor=0B0E14&darkMode=true&from=btc&fromFiat=usd&horizontal=false&isFiat=true&lang=en-US&locales=false&logo=true&primaryColor=00C26F&to=sol&toFiat=btc&toTheMoon=true\""
         )
+        buildConfigField("String", "CHANGENOW_ONRAMP_URL", "\"https://changenow.io/buy/bitcoin\"")
+        buildConfigField("String", "CHANGENOW_OFFRAMP_URL", "\"https://changenow.io/sell/bitcoin\"")
     }
 
     signingConfigs {

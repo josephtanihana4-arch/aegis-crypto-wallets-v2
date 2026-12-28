@@ -1,6 +1,10 @@
 package com.aegis.hotwallet.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.res.painterResource
+import com.aegis.wallet.ui.R as UiSharedR
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +81,7 @@ fun PaymentChoicePopup(
         customDescription: String?
     ) -> Unit,
     onSwitchToCreatePage: () -> Unit,
+    onOpenChangeNowOnRamp: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -162,21 +167,37 @@ fun PaymentChoicePopup(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Header
+                // Header with both PayMeGate & ChangeNOW brand logos
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(id = UiSharedR.drawable.ic_provider_paymegate),
+                            contentDescription = "PayMeGate",
+                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
+                        )
+                        Image(
+                            painter = painterResource(id = UiSharedR.drawable.ic_provider_changenow),
+                            contentDescription = "ChangeNOW",
+                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (state.isColdVaultOnRampTarget) "Cold Vault PayMeGate On-Ramp" else "Choose PayMeGate Payment",
+                            text = if (state.isColdVaultOnRampTarget) "Cold Vault On-Ramp Terminal" else "PayMeGate & ChangeNOW On-Ramp",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                             color = AegisColors.TextPrimary
                         )
                         Text(
-                            text = "Pick Fiat On-Ramp (Cards/Wallets) or Pay with Crypto (Solana & BTC)",
+                            text = "Live PayMeGate (20 methods) + ChangeNOW On-Ramp (zero simulation)",
                             style = MaterialTheme.typography.bodySmall,
                             color = AegisColors.TextSecondary
                         )
@@ -184,6 +205,24 @@ fun PaymentChoicePopup(
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = AegisColors.TextSecondary)
                     }
+                }
+
+                // ChangeNOW Live On-Ramp (Buy Crypto) Option Card
+                OutlinedButton(
+                    onClick = onOpenChangeNowOnRamp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Image(
+                        painter = painterResource(id = UiSharedR.drawable.ic_provider_changenow),
+                        contentDescription = "ChangeNOW",
+                        modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Open ChangeNOW Live On-Ramp (Buy BTC / SOL)",
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
 
                 // Cold Vault Settlement Banner when settling straight into Air-Gapped Cold Storage

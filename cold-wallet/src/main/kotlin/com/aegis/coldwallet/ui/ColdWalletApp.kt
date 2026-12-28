@@ -254,7 +254,7 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                                 email = email
                             )
                         },
-                        onOpenChangeNowTerminal = { viewModel.openChangeNowTerminal() },
+                        onOpenChangeNowTerminal = { isOffRamp -> viewModel.openChangeNowTerminal(isOffRamp) },
                         onOpenSettings = { activeTab = ColdTab.SECURITY },
                         onCopy = { label, text -> copyColdAddress(context, label, text) }
                     )

@@ -1,6 +1,11 @@
 package com.aegis.hotwallet.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.res.painterResource
+import com.aegis.wallet.ui.R as UiSharedR
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -89,6 +94,7 @@ fun SellOffRampPopup(
         email: String,
         asset: CryptoAsset
     ) -> Unit,
+    onOpenChangeNowOffRamp: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -156,21 +162,37 @@ fun SellOffRampPopup(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Header
+                // Header with both PayMeGate & ChangeNOW brand logos
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(id = UiSharedR.drawable.ic_provider_paymegate),
+                            contentDescription = "PayMeGate",
+                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
+                        )
+                        Image(
+                            painter = painterResource(id = UiSharedR.drawable.ic_provider_changenow),
+                            contentDescription = "ChangeNOW",
+                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "PayMeGate 20-Method Sell / Checkout",
+                            text = "PayMeGate & ChangeNOW Off-Ramp",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = AegisColors.TextPrimary
                         )
                         Text(
-                            text = "100% live paymegate.com API (POST /v1/orders) in-app WebView",
+                            text = "100% live PayMeGate (20 methods) + ChangeNOW Off-Ramp WebView",
                             style = MaterialTheme.typography.labelSmall,
                             color = AegisColors.TextSecondary
                         )
@@ -178,6 +200,24 @@ fun SellOffRampPopup(
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = AegisColors.TextSecondary)
                     }
+                }
+
+                // ChangeNOW Live Off-Ramp (Sell Crypto to Fiat) Button
+                OutlinedButton(
+                    onClick = onOpenChangeNowOffRamp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Image(
+                        painter = painterResource(id = UiSharedR.drawable.ic_provider_changenow),
+                        contentDescription = "ChangeNOW",
+                        modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Open ChangeNOW Live Off-Ramp (Sell BTC / SOL)",
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
 
                 // Cold Vault Sell Handoff Banner

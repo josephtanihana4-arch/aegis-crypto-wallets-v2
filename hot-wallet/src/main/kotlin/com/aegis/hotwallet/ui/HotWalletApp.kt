@@ -355,6 +355,14 @@ fun HotWalletApp(
                     buySubTab = BuySubTab.PAYMENT_PAGES
                     activeTab = HotTab.BUY
                 },
+                onOpenChangeNowOnRamp = {
+                    viewModel.dismissPaymentChoicePopup()
+                    viewModel.openInAppCheckout(
+                        title = "ChangeNOW On-Ramp (Buy Crypto)",
+                        subtitle = "Live Fiat-to-Crypto On-Ramp (BTC / SOL)",
+                        url = com.aegis.hotwallet.BuildConfig.CHANGENOW_ONRAMP_URL
+                    )
+                },
                 onOpenSettings = {
                     viewModel.dismissPaymentChoicePopup()
                     vaultSubTab = VaultSubTab.SETTINGS
@@ -379,6 +387,14 @@ fun HotWalletApp(
                         customDescription = "Aegis ${asset.name} PayMeGate Sell / Checkout ($fiatAmt $cur)",
                         openWebViewImmediately = true,
                         flowType = "OFFRAMP"
+                    )
+                },
+                onOpenChangeNowOffRamp = {
+                    viewModel.dismissSellOffRampPopup()
+                    viewModel.openInAppCheckout(
+                        title = "ChangeNOW Off-Ramp (Sell Crypto)",
+                        subtitle = "Live Crypto-to-Fiat Off-Ramp (BTC / SOL)",
+                        url = com.aegis.hotwallet.BuildConfig.CHANGENOW_OFFRAMP_URL
                     )
                 },
                 onOpenSettings = {

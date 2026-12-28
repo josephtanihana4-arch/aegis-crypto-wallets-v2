@@ -221,14 +221,14 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun openChangeNowTerminal() {
+    fun openChangeNowTerminal(isOffRamp: Boolean = false) {
         _state.update { s ->
             s.copy(
                 activeWebCheckout = ColdWebCheckoutState(
-                    title = "ChangeNOW On-Ramp & Off-Ramp",
-                    subtitle = "Live Fiat Buy / Sell & BTC ↔ SOL Swap Terminal",
-                    url = com.aegis.coldwallet.BuildConfig.CHANGENOW_WIDGET_URL,
-                    modeBadge = "CHANGENOW LIVE",
+                    title = if (isOffRamp) "ChangeNOW Off-Ramp (Sell Crypto)" else "ChangeNOW On-Ramp (Buy Crypto)",
+                    subtitle = if (isOffRamp) "Live Crypto-to-Fiat Off-Ramp (BTC / SOL)" else "Live Fiat-to-Crypto On-Ramp (BTC / SOL)",
+                    url = if (isOffRamp) com.aegis.coldwallet.BuildConfig.CHANGENOW_OFFRAMP_URL else com.aegis.coldwallet.BuildConfig.CHANGENOW_ONRAMP_URL,
+                    modeBadge = if (isOffRamp) "CHANGENOW SELL" else "CHANGENOW BUY",
                     order = null
                 )
             )
