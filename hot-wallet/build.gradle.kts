@@ -14,8 +14,8 @@ android {
         applicationId = "com.aegis.hotwallet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "1.34.0"
+        versionCode = 40
+        versionName = "1.35.0"
 
         val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
             .replace("\\", "\\\\")

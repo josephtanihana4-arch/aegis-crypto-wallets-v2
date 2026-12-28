@@ -1,6 +1,8 @@
 package com.aegis.coldwallet.ui
 
 import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -67,21 +69,17 @@ private suspend fun uploadColdWalletToGoogleDrive(
 ): Result<String> = withContext(Dispatchers.IO) {
     runCatching {
         val client = OkHttpClient()
+        val jsonMediaType = "application/json; charset=UTF-8".toMediaType()
         val metadata = JSONObject()
             .put("name", fileName)
             .put("mimeType", "application/json")
             .toString()
 
+        // Use multipart/related with RequestBody parts directly (no manual Content-Type header in OkHttp Headers)
         val body = MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addPart(
-                okhttp3.Headers.headersOf("Content-Type", "application/json; charset=UTF-8"),
-                metadata.toRequestBody("application/json; charset=UTF-8".toMediaType())
-            )
-            .addPart(
-                okhttp3.Headers.headersOf("Content-Type", "application/json; charset=UTF-8"),
-                jsonContent.toRequestBody("application/json; charset=UTF-8".toMediaType())
-            )
+            .setType("multipart/related".toMediaType())
+            .addPart(metadata.toRequestBody(jsonMediaType))
+            .addPart(jsonContent.toRequestBody(jsonMediaType))
             .build()
 
         val apiKeyParam = com.aegis.coldwallet.BuildConfig.GOOGLE_DRIVE_API_KEY
@@ -103,6 +101,43 @@ private suspend fun uploadColdWalletToGoogleDrive(
             if (fileId.isBlank()) error("Google Drive did not return a file ID.")
             ColdGoogleDriveSession.lastDriveFileId = fileId
             fileId
+        }
+    }
+}
+
+private suspend fun downloadLatestColdWalletFromGoogleDrive(
+    accessToken: String
+): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+        val client = OkHttpClient()
+        val apiKeyParam = com.aegis.coldwallet.BuildConfig.GOOGLE_DRIVE_API_KEY
+            .takeIf { it.isNotBlank() }
+            ?.let { "&key=$it" }
+            .orEmpty()
+        val listReq = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files?q=name%20contains%20'aegis-cold-vault'%20and%20trashed%3Dfalse&orderBy=modifiedTime%20desc&pageSize=1&fields=files(id,name)$apiKeyParam")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        val fileId = client.newCall(listReq).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Google Drive list failed (HTTP ${resp.code}): $text")
+            val files = JSONObject(text).optJSONArray("files")
+            if (files == null || files.length() == 0) error("No Aegis Cold Vault JSON file found in Google Drive yet.")
+            files.getJSONObject(0).getString("id")
+        }
+
+        val dlReq = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files/$fileId?alt=media$apiKeyParam")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        client.newCall(dlReq).execute().use { resp ->
+            val content = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Google Drive download failed (HTTP ${resp.code}): $content")
+            content
         }
     }
 }
@@ -168,7 +203,7 @@ fun ColdGoogleSignInGate(
                     color = AegisColors.TextPrimary
                 )
                 Text(
-                    text = "Sign in with your Google Account to unlock your vault and save your private wallet file in Google Drive.",
+                    text = "Sign in with your Google Account to unlock your vault and save/import your private wallet JSON file in Google Drive.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = AegisColors.TextSecondary,
                     textAlign = TextAlign.Center
@@ -249,6 +284,88 @@ fun FirebaseGoogleSignInCard(
     var isBusy by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
+    fun buildWalletJson(user: FirebaseUser?): String {
+        return JSONObject()
+            .put("wallet", "Aegis Cold Vault")
+            .put("format", "aegis-wallet-json-v1")
+            .put("uid", user?.uid ?: "")
+            .put("email", user?.email ?: "")
+            .put("btcAddress", btcAddress)
+            .put("solAddress", solAddress)
+            .put("savedAtUtc", System.currentTimeMillis())
+            .toString(2)
+    }
+
+    val createLocalJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(buildWalletJson(currentUser).toByteArray(Charsets.UTF_8))
+                }
+                statusMessage = "Created Cold Vault JSON file locally!"
+            }.onFailure { e ->
+                statusMessage = "Local JSON export failed: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    val importLocalJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val obj = JSONObject(text)
+                val w = obj.optString("wallet", "Wallet")
+                val btc = obj.optString("btcAddress", "")
+                val sol = obj.optString("solAddress", "")
+                statusMessage = "Imported $w JSON (BTC: ${btc.take(12)}…, SOL: ${sol.take(12)}…)"
+            }.onFailure { e ->
+                statusMessage = "Import JSON failed: ${e.localizedMessage}"
+            }
+        }
+    }
+
+    fun runWithDriveToken(action: suspend (String) -> Unit) {
+        val existing = ColdGoogleDriveSession.googleAccessToken
+        if (!existing.isNullOrBlank()) {
+            isBusy = true
+            scope.launch {
+                action(existing)
+                isBusy = false
+            }
+            return
+        }
+        if (auth == null || activity == null) {
+            statusMessage = "Firebase Auth unavailable."
+            return
+        }
+        isBusy = true
+        val provider = OAuthProvider.newBuilder("google.com")
+            .setScopes(listOf("https://www.googleapis.com/auth/drive.file"))
+            .build()
+        auth.startActivityForSignInWithProvider(activity, provider)
+            .addOnSuccessListener { res ->
+                val freshToken = (res.credential as? OAuthCredential)?.accessToken
+                ColdGoogleDriveSession.googleAccessToken = freshToken
+                if (freshToken.isNullOrBlank()) {
+                    isBusy = false
+                    statusMessage = "Could not obtain Google Drive access token."
+                } else {
+                    scope.launch {
+                        action(freshToken)
+                        isBusy = false
+                    }
+                }
+            }
+            .addOnFailureListener { e ->
+                isBusy = false
+                statusMessage = e.localizedMessage ?: "Google Drive authorization failed."
+            }
+    }
+
     DisposableEffect(auth) {
         if (auth == null) return@DisposableEffect onDispose {}
         val listener = FirebaseAuth.AuthStateListener { fa ->
@@ -273,7 +390,7 @@ fun FirebaseGoogleSignInCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Google Account & Drive Vault",
+                text = "Google Account & Drive JSON Vault",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = AegisColors.TextPrimary
@@ -301,69 +418,16 @@ fun FirebaseGoogleSignInCard(
             }
             Button(
                 onClick = {
-                    val token = ColdGoogleDriveSession.googleAccessToken
-                    if (token.isNullOrBlank()) {
-                        if (auth == null || activity == null) return@Button
-                        isBusy = true
-                        val provider = OAuthProvider.newBuilder("google.com")
-                            .setScopes(listOf("https://www.googleapis.com/auth/drive.file"))
-                            .build()
-                        auth.startActivityForSignInWithProvider(activity, provider)
-                            .addOnSuccessListener { res ->
-                                val freshToken = (res.credential as? OAuthCredential)?.accessToken
-                                ColdGoogleDriveSession.googleAccessToken = freshToken
-                                if (freshToken.isNullOrBlank()) {
-                                    isBusy = false
-                                    statusMessage = "Could not obtain Google Drive access token."
-                                } else {
-                                    scope.launch {
-                                        val payload = JSONObject()
-                                            .put("wallet", "Aegis Cold Vault")
-                                            .put("uid", user.uid)
-                                            .put("email", user.email ?: "")
-                                            .put("btcAddress", btcAddress)
-                                            .put("solAddress", solAddress)
-                                            .put("savedAtUtc", System.currentTimeMillis())
-                                            .toString(2)
-                                        val upload = uploadColdWalletToGoogleDrive(
-                                            accessToken = freshToken,
-                                            fileName = "aegis-cold-vault-private.json",
-                                            jsonContent = payload
-                                        )
-                                        isBusy = false
-                                        statusMessage = upload.fold(
-                                            onSuccess = { id -> "Saved to Google Drive! File ID: $id" },
-                                            onFailure = { e -> e.localizedMessage ?: "Drive upload failed." }
-                                        )
-                                    }
-                                }
-                            }
-                            .addOnFailureListener { e ->
-                                isBusy = false
-                                statusMessage = e.localizedMessage ?: "Google Drive authorization failed."
-                            }
-                    } else {
-                        isBusy = true
-                        scope.launch {
-                            val payload = JSONObject()
-                                .put("wallet", "Aegis Cold Vault")
-                                .put("uid", user.uid)
-                                .put("email", user.email ?: "")
-                                .put("btcAddress", btcAddress)
-                                .put("solAddress", solAddress)
-                                .put("savedAtUtc", System.currentTimeMillis())
-                                .toString(2)
-                            val upload = uploadColdWalletToGoogleDrive(
-                                accessToken = token,
-                                fileName = "aegis-cold-vault-private.json",
-                                jsonContent = payload
-                            )
-                            isBusy = false
-                            statusMessage = upload.fold(
-                                onSuccess = { id -> "Saved to Google Drive! File ID: $id" },
-                                onFailure = { e -> e.localizedMessage ?: "Drive upload failed." }
-                            )
-                        }
+                    runWithDriveToken { token ->
+                        val upload = uploadColdWalletToGoogleDrive(
+                            accessToken = token,
+                            fileName = "aegis-cold-vault-private.json",
+                            jsonContent = buildWalletJson(user)
+                        )
+                        statusMessage = upload.fold(
+                            onSuccess = { id -> "Saved to Google Drive! File ID: $id" },
+                            onFailure = { e -> e.localizedMessage ?: "Drive upload failed." }
+                        )
                     }
                 },
                 enabled = !isBusy,
@@ -374,20 +438,64 @@ fun FirebaseGoogleSignInCard(
                 )
             ) {
                 Text(
-                    text = if (isBusy) "Saving to Google Drive..." else "Save Private Wallet File to Google Drive",
+                    text = if (isBusy) "Working..." else "Save Wallet JSON to Google Drive",
                     fontWeight = FontWeight.Bold
                 )
             }
-            OutlinedButton(
-                onClick = {
-                    auth?.signOut()
-                    ColdGoogleDriveSession.googleAccessToken = null
-                    currentUser = null
-                    statusMessage = "Signed out."
-                },
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Sign Out of Google Account")
+                OutlinedButton(
+                    onClick = {
+                        runWithDriveToken { token ->
+                            val dl = downloadLatestColdWalletFromGoogleDrive(token)
+                            statusMessage = dl.fold(
+                                onSuccess = { json ->
+                                    val obj = runCatching { JSONObject(json) }.getOrNull()
+                                    val btc = obj?.optString("btcAddress", "") ?: ""
+                                    val sol = obj?.optString("solAddress", "") ?: ""
+                                    "Imported from Google Drive (BTC: ${btc.take(12)}…, SOL: ${sol.take(12)}…)"
+                                },
+                                onFailure = { e -> e.localizedMessage ?: "Drive import failed." }
+                            )
+                        }
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Import Drive JSON", style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedButton(
+                    onClick = { createLocalJsonLauncher.launch("aegis-cold-vault-private.json") },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Create JSON File", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { importLocalJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Import Local JSON", style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedButton(
+                    onClick = {
+                        auth?.signOut()
+                        ColdGoogleDriveSession.googleAccessToken = null
+                        currentUser = null
+                        statusMessage = "Signed out."
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Sign Out", style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
 
