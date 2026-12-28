@@ -13,8 +13,13 @@ android {
         applicationId = "com.aegis.coldvault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.6.1"
+        versionCode = 10
+        versionName = "1.7.0"
+
+        val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "DEFAULT_PAYMEGATE_API_KEY", "\"$defaultPmgKey\"")
     }
 
     signingConfigs {
@@ -31,7 +36,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = signingConfigs.getByName("release")
         }
         debug {
@@ -50,6 +60,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -64,9 +75,9 @@ android {
 }
 
 dependencies {
-    // Strictly ZERO networking libraries (no OkHttp, no Retrofit, no Ktor)
     implementation(project(":crypto-core"))
     implementation(project(":ui-shared"))
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 }

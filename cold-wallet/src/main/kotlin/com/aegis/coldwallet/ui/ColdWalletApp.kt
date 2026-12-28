@@ -119,6 +119,18 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
     }
 
     AegisWalletTheme(isColdVault = true) {
+        val webCheckout = state.activeWebCheckout
+        if (webCheckout != null) {
+            ColdWebCheckoutOverlay(
+                checkout = webCheckout,
+                btcAddress = state.pairingPayload?.btcReceiveAddress0.orEmpty(),
+                solAddress = state.pairingPayload?.solanaAddress.orEmpty(),
+                onCopyAddress = { label, text -> copyColdAddress(context, label, text) },
+                onClose = { viewModel.closeColdWebCheckout() }
+            )
+            return@AegisWalletTheme
+        }
+
         if (showScanner) {
             OfflineQrScannerSheet(
                 title = "Scan Unsigned TX (Offline)",
@@ -231,43 +243,17 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                     ColdTab.ON_RAMP -> ColdOnRampTab(
                         state = state,
                         pairing = state.pairingPayload!!,
-                        onGenerateColdOnRamp = { btcIdx, solIdx, asset, mode, provider, amt, cur, title, customAmt, pinOpt ->
-                            viewModel.generateColdOnRampRequest(
-                                btcIndex = btcIdx,
-                                solAccountIndex = solIdx,
-                                targetAsset = asset,
-                                paymentMode = mode,
-                                preferredProviderKey = provider,
+                        onRefreshPayMeGate = { force -> viewModel.refreshColdPayMeGate(force) },
+                        onLaunchWebViewCheckout = { isSell, asset, methodKeys, amt, cur, email ->
+                            viewModel.launchColdPayMeGateWebView(
+                                isSellOffRamp = isSell,
+                                asset = asset,
+                                methodKeys = methodKeys,
                                 amountDecimal = amt,
                                 currency = cur,
-                                pageTitle = title,
-                                allowCustomAmount = customAmt,
-                                pinToAuthenticateOptional = pinOpt
+                                email = email
                             )
                         },
-                        onExportOnRampFile = { gen ->
-                            pendingSaveBytes = gen.fileJsonBytes
-                            saveFileLauncher.launch(gen.suggestedFileName)
-                        },
-                        onClearGeneratedOnRamp = { viewModel.clearGeneratedOnRamp() },
-                        onGenerateColdOffRamp = { btcIdx, solIdx, asset, cryptoAmt, fiatCur, fiatTarget, mode, provider, pinOpt ->
-                            viewModel.generateColdOffRampRequest(
-                                btcIndex = btcIdx,
-                                solAccountIndex = solIdx,
-                                sellAsset = asset,
-                                sellAmountCrypto = cryptoAmt,
-                                fiatCurrency = fiatCur,
-                                fiatAmountTarget = fiatTarget,
-                                offRampMode = mode,
-                                preferredProviderKey = provider,
-                                pinToAuthenticateOptional = pinOpt
-                            )
-                        },
-                        onExportOffRampFile = { gen ->
-                            pendingSaveBytes = gen.fileJsonBytes
-                            saveFileLauncher.launch(gen.suggestedFileName)
-                        },
-                        onClearGeneratedOffRamp = { viewModel.clearGeneratedOffRamp() },
                         onCopy = { label, text -> copyColdAddress(context, label, text) }
                     )
                     ColdTab.PAIR_KEYS -> ColdPairAndKeysTab(

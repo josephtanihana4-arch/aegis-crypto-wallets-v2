@@ -247,15 +247,6 @@ fun BuyOnRampTab(
                     Text("Sell / Off-Ramp", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
                 }
             }
-            OutlinedButton(
-                onClick = onScanColdOnRampQr,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = AegisColors.ColdCyan)
-            ) {
-                Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Scan Cold Vault Buy / Sell QR")
-            }
 
             // Missing BTC or SOL Payout Wallet Alert on PayMeGate
             if (serviceReady && state.payMeGateWallet != null && (!btcConfigured || !solConfigured)) {

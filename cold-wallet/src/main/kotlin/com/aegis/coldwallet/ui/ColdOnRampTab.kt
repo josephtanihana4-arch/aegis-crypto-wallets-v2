@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,20 +19,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,36 +42,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.aegis.wallet.core.airgap.AirGapProtocol
-import com.aegis.wallet.core.airgap.PaymentUriParser
-import com.aegis.wallet.core.bitcoin.BitcoinSigner
 import com.aegis.wallet.ui.components.Formatters
-import com.aegis.wallet.ui.components.KeyValueRow
 import com.aegis.wallet.ui.components.SectionCard
 import com.aegis.wallet.ui.components.StatusPill
-import com.aegis.wallet.ui.qr.AnimatedAirGapQrDisplay
-import com.aegis.wallet.ui.qr.StaticQrImage
 import com.aegis.wallet.ui.theme.AegisColors
 
-private val OFFLINE_ONRAMP_PROVIDERS = listOf(
-    "" to "All Fiat On-Ramps",
-    "stripe" to "Stripe",
-    "coinbase" to "Coinbase Pay",
-    "applepay" to "Apple Pay",
-    "googlepay" to "Google Pay",
-    "paypal" to "PayPal",
-    "cashapp" to "Cash App",
-    "venmo" to "Venmo",
-    "creditcard" to "Credit Card",
-    "transak" to "Transak",
-    "topper" to "Topper",
-    "banxa" to "Banxa",
-    "revolut" to "Revolut"
-)
-
-private val OFFLINE_OFFRAMP_PROVIDERS = listOf(
+val COLD_PAYMEGATE_20_METHODS: List<Pair<String, String>> = listOf(
     "crypto" to "Crypto (BTC / SOL)",
     "stripe" to "Stripe",
     "creditcard" to "Credit Card",
@@ -99,739 +77,266 @@ private val OFFLINE_OFFRAMP_PROVIDERS = listOf(
 fun ColdOnRampTab(
     state: ColdWalletUiState,
     pairing: AirGapProtocol.WatchOnlyPairingPayload,
-    onGenerateColdOnRamp: (
-        btcIndex: Int,
-        solAccountIndex: Int,
-        targetAsset: String,
-        paymentMode: String,
-        preferredProviderKey: String,
+    onRefreshPayMeGate: (Boolean) -> Unit,
+    onLaunchWebViewCheckout: (
+        isSellOffRamp: Boolean,
+        asset: String,
+        methodKeys: List<String>,
         amountDecimal: String,
         currency: String,
-        pageTitle: String,
-        allowCustomAmount: Boolean,
-        pinOptional: String?
+        email: String
     ) -> Unit,
-    onExportOnRampFile: (GeneratedColdOnRamp) -> Unit,
-    onClearGeneratedOnRamp: () -> Unit,
-    onGenerateColdOffRamp: (
-        btcIndex: Int,
-        solAccountIndex: Int,
-        sellAsset: String,
-        sellAmountCrypto: String,
-        fiatCurrency: String,
-        fiatAmountTarget: String,
-        offRampMode: String,
-        preferredProviderKey: String,
-        pinOptional: String?
-    ) -> Unit,
-    onExportOffRampFile: (GeneratedColdOffRamp) -> Unit,
-    onClearGeneratedOffRamp: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
-    var subMode by remember { mutableStateOf("ON_RAMP") } // "ON_RAMP", "OFF_RAMP", "PAYMENT_QR"
+    var activeFlow by remember { mutableStateOf("ONRAMP") } // "ONRAMP" or "OFFRAMP"
+    var selectedAsset by remember { mutableStateOf("BTC") } // "BTC" or "SOL"
+    var selectedMethodKey by remember { mutableStateOf("*") } // "*" or any of the 20 keys
+    var amountText by remember { mutableStateOf("50.00") }
+    var currency by remember { mutableStateOf("USD") }
+    var email by remember(state.payMeGatePrefs.receiptEmail) { mutableStateOf(state.payMeGatePrefs.receiptEmail) }
 
-    val btcAddresses = remember(pairing.btcAccountZpub, pairing.btcReceiveCount) {
-        List(pairing.btcReceiveCount.coerceIn(1, 25)) { idx ->
-            if (idx == 0) pairing.btcReceiveAddress0
-            else BitcoinSigner.deriveWatchOnlyAddress(pairing.btcAccountZpub, 0, idx).first
+    val serviceReady = state.isPayMeGateReady
+    val liveMethods = state.payMeGateMethods
+    val displayMethods = remember(liveMethods) {
+        if (liveMethods.isNotEmpty()) liveMethods.map { it.key to it.displayName } else COLD_PAYMEGATE_20_METHODS
+    }
+
+    LaunchedEffect(serviceReady) {
+        if (serviceReady && liveMethods.isEmpty() && !state.isLoadingPayMeGate) {
+            onRefreshPayMeGate(false)
         }
     }
-    val solAccounts = remember(pairing.solanaAccounts, pairing.solanaAddress) {
-        pairing.resolvedSolanaAccounts()
-    }
 
-    var selectedBtcIdx by remember(btcAddresses.size) { mutableIntStateOf(0) }
-    var selectedSolListIdx by remember(solAccounts.size) { mutableIntStateOf(0) }
-    val safeBtcIdx = selectedBtcIdx.coerceIn(0, btcAddresses.lastIndex)
-    val safeSolAcct = solAccounts[selectedSolListIdx.coerceIn(0, solAccounts.lastIndex)]
-    val activeBtcAddr = btcAddresses[safeBtcIdx]
-
-    // Top explanation card (strictly zero-internet air-gapped handoff to Hot Wallet WebView!)
-    SectionCard(borderColor = AegisColors.ColdCyan.copy(alpha = 0.7f)) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Header Card
+    SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.CreditCard, contentDescription = null, tint = AegisColors.ColdCyan)
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Cold On-Ramp & Off-Ramp",
+                        text = "PayMeGate On-Ramp & Off-Ramp WebView",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = AegisColors.TextPrimary
                     )
+                    Text(
+                        text = "Direct in-app PayMeGate WebView (zero QR codes, zero files, zero simulation, API key runs in background).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AegisColors.TextSecondary
+                    )
                 }
-                StatusPill("ZERO INTERNET", AegisColors.ColdCyan)
+                IconButton(
+                    onClick = { onRefreshPayMeGate(true) },
+                    enabled = serviceReady && !state.isLoadingPayMeGate
+                ) {
+                    if (state.isLoadingPayMeGate) {
+                        CircularProgressIndicator(modifier = Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = AegisColors.SolanaMint)
+                    }
+                }
             }
-            Text(
-                text = "Generate verified offline Buy (On-Ramp / Crypto Payment WebView) or Sell (Off-Ramp WebView) QR handoffs here, then scan in Aegis Hot Wallet to open the live WebView while keeping this Cold Vault strictly air-gapped.",
-                style = MaterialTheme.typography.bodySmall,
-                color = AegisColors.TextSecondary
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                StatusPill(
+                    text = when {
+                        !serviceReady -> "PUBLIC BUILD"
+                        state.payMeGateHealthy == true -> "BG SERVICE LIVE"
+                        state.payMeGateHealthy == false -> "RECONNECTING"
+                        else -> "READY"
+                    },
+                    color = when {
+                        !serviceReady -> AegisColors.WarningAmber
+                        state.payMeGateHealthy == true -> AegisColors.SuccessGreen
+                        state.payMeGateHealthy == false -> AegisColors.DangerRed
+                        else -> AegisColors.SolanaMint
+                    }
+                )
+                StatusPill("${displayMethods.size} LIVE METHODS", AegisColors.BitcoinOrange)
+                StatusPill("IN-APP WEBVIEW", AegisColors.ColdCyan)
+            }
+
+            // Cold BTC & SOL destination addresses with 1-tap Copy
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onCopy("Cold BTC Address", pairing.btcReceiveAddress0) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("BTC: ${Formatters.shortenAddress(pairing.btcReceiveAddress0, 6, 4)}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                }
+                OutlinedButton(
+                    onClick = { onCopy("Cold SOL Address", pairing.solanaAddress) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("SOL: ${Formatters.shortenAddress(pairing.solanaAddress, 5, 4)}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                }
+            }
+        }
+    }
+
+    // Buy (On-Ramp) vs Sell (Off-Ramp) Toggle
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val isOnRamp = activeFlow == "ONRAMP"
+        Button(
+            onClick = { activeFlow = "ONRAMP" },
+            modifier = Modifier.weight(1f),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (isOnRamp) AegisColors.SolanaMint else AegisColors.CardDark,
+                contentColor = if (isOnRamp) Color(0xFF041A13) else AegisColors.TextSecondary
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                ColdChipButton(
-                    label = "Buy / Crypto",
-                    selected = subMode == "ON_RAMP",
-                    accent = AegisColors.SolanaMint,
-                    onClick = { subMode = "ON_RAMP" },
-                    modifier = Modifier.weight(1f)
-                )
-                ColdChipButton(
-                    label = "Sell / Off-Ramp",
-                    selected = subMode == "OFF_RAMP",
-                    accent = AegisColors.BitcoinOrange,
-                    onClick = { subMode = "OFF_RAMP" },
-                    modifier = Modifier.weight(1f)
-                )
-                ColdChipButton(
-                    label = "BIP-21 / SolPay",
-                    selected = subMode == "PAYMENT_QR",
-                    accent = AegisColors.ColdCyan,
-                    onClick = { subMode = "PAYMENT_QR" },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        ) {
+            Text("Buy / On-Ramp", fontWeight = FontWeight.Bold)
+        }
+        Button(
+            onClick = { activeFlow = "OFFRAMP" },
+            modifier = Modifier.weight(1f),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (!isOnRamp) AegisColors.BitcoinOrange else AegisColors.CardDark,
+                contentColor = if (!isOnRamp) Color(0xFF1F0E00) else AegisColors.TextSecondary
+            )
+        ) {
+            Text("Sell / Off-Ramp", fontWeight = FontWeight.Bold)
         }
     }
 
-    when (subMode) {
-        "ON_RAMP" -> {
-            // If Cold On-Ramp QR is already generated, show it prominently at top!
-            state.generatedOnRamp?.let { gen ->
-                val p = gen.payload
-                SectionCard(borderColor = AegisColors.SuccessGreen, backgroundColor = AegisColors.SuccessGreen.copy(alpha = 0.1f)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StatusPill(
-                                text = if (gen.cryptographicallySigned) "ED25519 SIGNED COLD ON-RAMP" else "COLD ON-RAMP READY",
-                                color = AegisColors.SuccessGreen
-                            )
-                            OutlinedButton(onClick = onClearGeneratedOnRamp) { Text("Edit") }
-                        }
-                        KeyValueRow("Mode", when (p.paymentMode) {
-                            "FIAT_ON_RAMP" -> "Fiat On-Ramp${p.preferredProviderKey.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: " (All)"}"
-                            "CRYPTO_BTC_SOL" -> "Crypto Payment WebView (BTC & SOL)"
-                            "CREATE_PAGE" -> "Create Hosted BTC & SOL Page"
-                            else -> "Fiat On-Ramp + BTC & SOL"
-                        })
-                        KeyValueRow("Amount", "${p.amountDecimal} ${p.currency} → ${p.targetAsset}", valueColor = AegisColors.SolanaMint)
-                        KeyValueRow("Cold BTC Dest", Formatters.shortenAddress(p.btcAddress, 10, 8), monospace = true)
-                        KeyValueRow("Cold SOL Dest", Formatters.shortenAddress(p.solanaAddress, 10, 8), monospace = true)
-                        if (p.pageTitle.isNotBlank()) {
-                            KeyValueRow("Page Title", p.pageTitle)
-                        }
-                    }
-                }
+    // Order Form & 20 Live Payment Methods
+    SectionCard(borderColor = if (activeFlow == "OFFRAMP") AegisColors.BitcoinOrange.copy(alpha = 0.7f) else AegisColors.SolanaMint.copy(alpha = 0.7f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = if (activeFlow == "OFFRAMP") "Sell Crypto / Off-Ramp WebView" else "Buy Crypto / On-Ramp WebView",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (activeFlow == "OFFRAMP") AegisColors.BitcoinOrange else AegisColors.SolanaMint
+            )
 
-                AnimatedAirGapQrDisplay(
-                    payload = gen.qrPayload,
-                    title = "Scan in Aegis Hot Wallet → Ramp",
-                    subtitle = "Hot Wallet verifies these Cold Vault BTC & SOL addresses and opens the live PayMeGate On-Ramp / Crypto Payment WebView."
-                )
-
-                OutlinedButton(
-                    onClick = { onExportOnRampFile(gen) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Or Export Offline File (${gen.suggestedFileName})")
-                }
-
-                Button(
-                    onClick = onClearGeneratedOnRamp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Build Another Cold On-Ramp Request")
-                }
-                return
-            }
-
-            // ---- Air-Gapped Cold On-Ramp & Crypto Payment WebView Request Builder ----
-            var targetAsset by remember { mutableStateOf("SOL") }
-            var paymentMode by remember { mutableStateOf("CRYPTO_BTC_SOL") }
-            var preferredProviderKey by remember { mutableStateOf("") }
-            var currency by remember { mutableStateOf("USD") }
-            var amountText by remember { mutableStateOf("25.00") }
-            var pageTitle by remember { mutableStateOf("${pairing.label} BTC & SOL Page") }
-            var allowCustomAmount by remember { mutableStateOf(true) }
-            var signWithColdPin by remember { mutableStateOf(false) }
-            var coldPin by remember { mutableStateOf("") }
-
-            SectionCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "1. Cold Vault Settlement Addresses",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = AegisColors.ColdCyan
-                    )
-                    ColdAddressSelectorRows(
-                        safeBtcIdx = safeBtcIdx,
-                        activeBtcAddr = activeBtcAddr,
-                        btcCount = btcAddresses.size,
-                        onNextBtc = { selectedBtcIdx = (safeBtcIdx + 1) % btcAddresses.size },
-                        safeSolAcct = safeSolAcct,
-                        solCount = solAccounts.size,
-                        onNextSol = { selectedSolListIdx = (selectedSolListIdx + 1) % solAccounts.size }
-                    )
-
-                    HorizontalDivider(color = AegisColors.BorderSubtle)
-                    Text(
-                        text = "2. Choose Payment WebView Mode (PayMeGate)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = AegisColors.TextPrimary
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ColdChipButton(
-                            label = "Crypto Pay\nWebView (BTC/SOL)",
-                            selected = paymentMode == "CRYPTO_BTC_SOL",
-                            accent = AegisColors.BitcoinOrange,
-                            onClick = { paymentMode = "CRYPTO_BTC_SOL" },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ColdChipButton(
-                            label = "Fiat On-Ramp\n(Cards/Apps)",
-                            selected = paymentMode == "FIAT_ON_RAMP",
-                            accent = AegisColors.SolanaMint,
-                            onClick = { paymentMode = "FIAT_ON_RAMP" },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        ColdChipButton(
-                            label = "Create Hosted\nBTC/SOL Page",
-                            selected = paymentMode == "CREATE_PAGE",
-                            accent = AegisColors.ColdCyan,
-                            onClick = { paymentMode = "CREATE_PAGE" },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ColdChipButton(
-                            label = "All Methods\n(Fiat + Crypto)",
-                            selected = paymentMode == "BOTH",
-                            accent = AegisColors.SolanaPurple,
-                            onClick = { paymentMode = "BOTH" },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    if (paymentMode == "FIAT_ON_RAMP") {
-                        Text("Preferred Fiat On-Ramp Provider", style = MaterialTheme.typography.labelMedium, color = AegisColors.TextSecondary)
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OFFLINE_ONRAMP_PROVIDERS.forEach { (key, label) ->
-                                ColdChipButton(
-                                    label = label,
-                                    selected = preferredProviderKey == key,
-                                    accent = AegisColors.SolanaMint,
-                                    onClick = { preferredProviderKey = key }
-                                )
-                            }
-                        }
-                    }
-
-                    if (paymentMode == "CREATE_PAGE") {
-                        OutlinedTextField(
-                            value = pageTitle,
-                            onValueChange = { pageTitle = it },
-                            label = { Text("Hosted PayMeGate Page Title") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { allowCustomAmount = !allowCustomAmount },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(checked = allowCustomAmount, onCheckedChange = { allowCustomAmount = it })
-                            Text("Allow payers to enter a custom amount", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextPrimary)
-                        }
-                    }
-
-                    HorizontalDivider(color = AegisColors.BorderSubtle)
-                    Text(
-                        text = "3. Asset, Currency & Amount",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = AegisColors.TextPrimary
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ColdChipButton(
-                            label = "Bitcoin (BTC)",
-                            selected = targetAsset == "BTC",
-                            accent = AegisColors.BitcoinOrange,
-                            onClick = { targetAsset = "BTC" },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ColdChipButton(
-                            label = "Solana (SOL)",
-                            selected = targetAsset == "SOL",
-                            accent = AegisColors.SolanaMint,
-                            onClick = { targetAsset = "SOL" },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("USD", "EUR", "GBP", "CAD").forEach { cur ->
-                            ColdChipButton(
-                                label = cur,
-                                selected = currency == cur,
-                                accent = AegisColors.ColdCyan,
-                                onClick = { currency = cur },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = amountText,
-                        onValueChange = { amountText = it },
-                        label = { Text("Amount ($currency)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("10.00", "25.00", "50.00", "100.00").forEach { preset ->
-                            OutlinedButton(
-                                onClick = { amountText = preset },
-                                modifier = Modifier.weight(1f)
-                            ) { Text(preset.substringBefore("."), style = MaterialTheme.typography.labelSmall) }
-                        }
-                    }
-
-                    Ed25519ProofToggle(
-                        checked = signWithColdPin,
-                        onCheckedChange = { signWithColdPin = it },
-                        pin = coldPin,
-                        onPinChange = { coldPin = it },
-                        subtitle = "Cryptographically proves to Hot Wallet that these Cold BTC & SOL addresses were not altered."
-                    )
-
-                    Button(
-                        onClick = {
-                            onGenerateColdOnRamp(
-                                safeBtcIdx,
-                                safeSolAcct.accountIndex,
-                                targetAsset,
-                                paymentMode,
-                                if (paymentMode == "FIAT_ON_RAMP") preferredProviderKey else "",
-                                amountText,
-                                currency,
-                                if (paymentMode == "CREATE_PAGE") pageTitle else "",
-                                allowCustomAmount,
-                                if (signWithColdPin) coldPin else null
-                            )
-                            coldPin = ""
-                        },
-                        enabled = !state.isBusy && amountText.isNotBlank() && (!signWithColdPin || coldPin.length >= 6),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AegisColors.SolanaMint,
-                            contentColor = Color(0xFF041A13)
-                        )
+            // Asset selector (BTC / SOL)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("BTC" to "Bitcoin (BTC)", "SOL" to "Solana (SOL)").forEach { (code, label) ->
+                    val sel = selectedAsset == code
+                    val accent = if (code == "BTC") AegisColors.BitcoinOrange else AegisColors.SolanaMint
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (sel) accent.copy(alpha = 0.18f) else AegisColors.CardDark)
+                            .border(1.2.dp, if (sel) accent else AegisColors.BorderSubtle, RoundedCornerShape(10.dp))
+                            .clickable { selectedAsset = code }
+                            .padding(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(Icons.Default.QrCode2, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Generate Cold On-Ramp QR for Hot WebView", fontWeight = FontWeight.Bold)
+                        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (sel) accent else AegisColors.TextPrimary)
                     }
                 }
             }
-        }
 
-        "OFF_RAMP" -> {
-            // If Cold Off-Ramp Sell QR is already generated, show it prominently at top!
-            state.generatedOffRamp?.let { gen ->
-                val p = gen.payload
-                SectionCard(borderColor = AegisColors.BitcoinOrange, backgroundColor = AegisColors.BitcoinOrange.copy(alpha = 0.1f)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StatusPill(
-                                text = if (gen.cryptographicallySigned) "ED25519 SIGNED COLD SELL" else "COLD OFF-RAMP READY",
-                                color = AegisColors.BitcoinOrange
-                            )
-                            OutlinedButton(onClick = onClearGeneratedOffRamp) { Text("Edit") }
-                        }
-                        KeyValueRow("Sell Mode", if (p.offRampMode == "PAYMEGATE_CRYPTO_ORDER") "PayMeGate Crypto Sell Order" else "Fiat Off-Ramp (${p.preferredProviderKey.uppercase()})")
-                        KeyValueRow("Selling", "${p.sellAmountCrypto.ifBlank { "Custom" }} ${p.sellAsset} → ${p.fiatCurrency} (${p.fiatAmountTarget})", valueColor = AegisColors.BitcoinOrange)
-                        KeyValueRow("Cold Refund BTC", Formatters.shortenAddress(p.btcAddress, 10, 8), monospace = true)
-                        KeyValueRow("Cold Refund SOL", Formatters.shortenAddress(p.solanaAddress, 10, 8), monospace = true)
-                    }
-                }
-
-                AnimatedAirGapQrDisplay(
-                    payload = gen.qrPayload,
-                    title = "Scan in Aegis Hot Wallet → Ramp",
-                    subtitle = "1) Opens live Off-Ramp Sell WebView in Hot Wallet. 2) Copy the provider's deposit address in Hot Wallet → build unsigned Cold TX → sign offline here in Sign TX!"
+            // Amount + Currency
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text("Amount") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.weight(1.4f)
                 )
-
-                OutlinedButton(
-                    onClick = { onExportOffRampFile(gen) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Or Export Offline Sell File (${gen.suggestedFileName})")
-                }
-
-                Button(
-                    onClick = onClearGeneratedOffRamp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Build Another Cold Off-Ramp Sell QR")
-                }
-                return
+                OutlinedTextField(
+                    value = currency,
+                    onValueChange = { if (it.length <= 3) currency = it.uppercase() },
+                    label = { Text("Currency") },
+                    singleLine = true,
+                    modifier = Modifier.weight(0.8f)
+                )
             }
 
-            // ---- Air-Gapped Cold Vault Off-Ramp (Sell Crypto) Request Builder ----
-            var sellAsset by remember { mutableStateOf("BTC") }
-            var offRampMode by remember { mutableStateOf("FIAT_OFFRAMP_PROVIDER") }
-            var selectedProvider by remember { mutableStateOf("transak") }
-            var sellCryptoAmount by remember { mutableStateOf("") }
-            var fiatCurrency by remember { mutableStateOf("USD") }
-            var fiatTarget by remember { mutableStateOf("100.00") }
-            var signSellWithPin by remember { mutableStateOf(false) }
-            var sellColdPin by remember { mutableStateOf("") }
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it },
+                label = { Text("Receipt Email (optional)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
 
-            SectionCard(borderColor = AegisColors.BitcoinOrange.copy(alpha = 0.65f)) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // 20 Live PayMeGate Methods + All 20
+            Text(
+                text = "Select Payment Method (${displayMethods.size} Live PayMeGate Methods)",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = AegisColors.TextPrimary
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val allSel = selectedMethodKey == "*"
+                Text(
+                    text = "All ${displayMethods.size} Methods",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (allSel) Color(0xFF041A13) else AegisColors.TextPrimary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (allSel) AegisColors.SolanaMint else AegisColors.CardDark)
+                        .border(1.dp, if (allSel) AegisColors.SolanaMint else AegisColors.BorderSubtle, RoundedCornerShape(8.dp))
+                        .clickable { selectedMethodKey = "*" }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+                displayMethods.forEach { (key, label) ->
+                    val sel = selectedMethodKey == key
+                    val accent = if (key == "crypto") AegisColors.BitcoinOrange else AegisColors.SolanaPurple
                     Text(
-                        text = "Sell Crypto from Cold Vault (Off-Ramp)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = AegisColors.BitcoinOrange
-                    )
-                    Text(
-                        text = "Choose how to cash out your Cold BTC or SOL: one of the 20 live PayMeGate payment methods (Crypto, Stripe, Card, Transak, Coinbase, Skrill, PayPal, Robinhood, Revolut, Topper, Google Pay, Apple Pay, Binance, Banxa, Blockchain.com, Particle, Cash App, Venmo, Sardine, Interac) via a real PayMeGate checkout. After getting the PayMeGate deposit address in Hot Wallet, sign the real Mainnet spend offline right here!",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AegisColors.TextSecondary
-                    )
-
-                    ColdAddressSelectorRows(
-                        safeBtcIdx = safeBtcIdx,
-                        activeBtcAddr = activeBtcAddr,
-                        btcCount = btcAddresses.size,
-                        onNextBtc = { selectedBtcIdx = (safeBtcIdx + 1) % btcAddresses.size },
-                        safeSolAcct = safeSolAcct,
-                        solCount = solAccounts.size,
-                        onNextSol = { selectedSolListIdx = (selectedSolListIdx + 1) % solAccounts.size }
-                    )
-
-                    HorizontalDivider(color = AegisColors.BorderSubtle)
-                    Text("1. Crypto to Sell", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ColdChipButton(
-                            label = "Sell Bitcoin (BTC)",
-                            selected = sellAsset == "BTC",
-                            accent = AegisColors.BitcoinOrange,
-                            onClick = { sellAsset = "BTC" },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ColdChipButton(
-                            label = "Sell Solana (SOL)",
-                            selected = sellAsset == "SOL",
-                            accent = AegisColors.SolanaMint,
-                            onClick = { sellAsset = "SOL" },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    Text("2. Choose Sell / Off-Ramp Channel", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ColdChipButton(
-                            label = "Fiat Bank/Card\nOff-Ramp WebView",
-                            selected = offRampMode == "FIAT_OFFRAMP_PROVIDER",
-                            accent = AegisColors.SolanaMint,
-                            onClick = { offRampMode = "FIAT_OFFRAMP_PROVIDER" },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ColdChipButton(
-                            label = "PayMeGate API\nCrypto Checkout",
-                            selected = offRampMode == "PAYMEGATE_CRYPTO_ORDER",
-                            accent = AegisColors.SolanaPurple,
-                            onClick = { offRampMode = "PAYMEGATE_CRYPTO_ORDER" },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    if (offRampMode == "FIAT_OFFRAMP_PROVIDER") {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OFFLINE_OFFRAMP_PROVIDERS.forEach { (key, label) ->
-                                ColdChipButton(
-                                    label = label,
-                                    selected = selectedProvider == key,
-                                    accent = AegisColors.BitcoinOrange,
-                                    onClick = { selectedProvider = key }
-                                )
-                            }
-                        }
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("USD", "EUR", "GBP", "CAD").forEach { cur ->
-                            ColdChipButton(
-                                label = cur,
-                                selected = fiatCurrency == cur,
-                                accent = AegisColors.ColdCyan,
-                                onClick = { fiatCurrency = cur },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    if (offRampMode == "FIAT_OFFRAMP_PROVIDER") {
-                        OutlinedTextField(
-                            value = sellCryptoAmount,
-                            onValueChange = { sellCryptoAmount = it },
-                            label = { Text("Crypto Amount to Sell in $sellAsset (optional, e.g. ${if (sellAsset == "BTC") "0.01" else "2.5"})") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        OutlinedTextField(
-                            value = fiatTarget,
-                            onValueChange = { fiatTarget = it },
-                            label = { Text("PayMeGate Order Amount ($fiatCurrency, e.g. 100.00)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    Ed25519ProofToggle(
-                        checked = signSellWithPin,
-                        onCheckedChange = { signSellWithPin = it },
-                        pin = sellColdPin,
-                        onPinChange = { sellColdPin = it },
-                        subtitle = "Cryptographically signs this Off-Ramp Sell request & refund address with your Cold Vault Ed25519 key."
-                    )
-
-                    Button(
-                        onClick = {
-                            onGenerateColdOffRamp(
-                                safeBtcIdx,
-                                safeSolAcct.accountIndex,
-                                sellAsset,
-                                sellCryptoAmount,
-                                fiatCurrency,
-                                fiatTarget,
-                                offRampMode,
-                                if (offRampMode == "PAYMEGATE_CRYPTO_ORDER") "paymegate_crypto" else selectedProvider,
-                                if (signSellWithPin) sellColdPin else null
-                            )
-                            sellColdPin = ""
-                        },
-                        enabled = !state.isBusy && (!signSellWithPin || sellColdPin.length >= 6),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AegisColors.BitcoinOrange,
-                            contentColor = Color(0xFF1F0E00)
-                        )
-                    ) {
-                        Icon(Icons.Default.QrCode2, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Generate Cold Off-Ramp Sell QR", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        else -> {
-            // ---- Sub-mode C: Universal Offline BIP-21 / Solana Pay Payment Request QR ----
-            var uriAsset by remember { mutableStateOf("BTC") }
-            var uriAmount by remember { mutableStateOf("") }
-            var uriLabel by remember { mutableStateOf(pairing.label) }
-            var uriMemo by remember { mutableStateOf("") }
-
-            val targetAddr = if (uriAsset == "BTC") activeBtcAddr else safeSolAcct.address
-            val builtUri = remember(uriAsset, targetAddr, uriAmount, uriLabel, uriMemo) {
-                runCatching {
-                    if (uriAsset == "BTC") {
-                        PaymentUriParser.buildBitcoinPaymentUri(targetAddr, uriAmount, uriLabel, uriMemo)
-                    } else {
-                        PaymentUriParser.buildSolanaPayUri(targetAddr, uriAmount, uriLabel, uriMemo)
-                    }
-                }.getOrDefault(targetAddr)
-            }
-
-            SectionCard(borderColor = if (uriAsset == "BTC") AegisColors.BitcoinOrange else AegisColors.SolanaMint) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Offline Payment / Exchange Deposit Request QR",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = AegisColors.TextPrimary
-                    )
-                    Text(
-                        text = "Scan this standard BIP-21 or Solana Pay QR from any exchange, ATM, or external on-ramp app to deposit directly into your Cold Vault.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AegisColors.TextSecondary
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ColdChipButton(
-                            label = "Bitcoin BIP-21",
-                            selected = uriAsset == "BTC",
-                            accent = AegisColors.BitcoinOrange,
-                            onClick = { uriAsset = "BTC" },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ColdChipButton(
-                            label = "Solana Pay",
-                            selected = uriAsset == "SOL",
-                            accent = AegisColors.SolanaMint,
-                            onClick = { uriAsset = "SOL" },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    StaticQrImage(content = builtUri)
-                    Text(
-                        text = builtUri,
+                        text = label,
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = AegisColors.TextPrimary
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                        color = if (sel) Color.White else AegisColors.TextPrimary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) accent else AegisColors.CardDark)
+                            .border(1.dp, if (sel) accent else AegisColors.BorderSubtle, RoundedCornerShape(8.dp))
+                            .clickable { selectedMethodKey = key }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { onCopy("Cold $uriAsset Address", targetAddr) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Copy Addr", style = MaterialTheme.typography.labelSmall)
-                        }
-                        OutlinedButton(
-                            onClick = { onCopy("$uriAsset Payment URI", builtUri) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = null)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Copy URI", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    OutlinedTextField(
-                        value = uriAmount,
-                        onValueChange = { uriAmount = it },
-                        label = { Text("Request Amount in $uriAsset (optional)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                }
+            }
+
+            Button(
+                onClick = {
+                    val keys = if (selectedMethodKey == "*") listOf("*") else listOf(selectedMethodKey)
+                    onLaunchWebViewCheckout(
+                        activeFlow == "OFFRAMP",
+                        selectedAsset,
+                        keys,
+                        amountText.trim(),
+                        currency.trim().ifBlank { "USD" },
+                        email.trim()
                     )
-                    OutlinedTextField(
-                        value = uriLabel,
-                        onValueChange = { uriLabel = it },
-                        label = { Text("Label (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = uriMemo,
-                        onValueChange = { uriMemo = it },
-                        label = { Text("Memo / Note (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                },
+                enabled = !state.isLoadingPayMeGate,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (activeFlow == "OFFRAMP") AegisColors.BitcoinOrange else AegisColors.SolanaMint,
+                    contentColor = Color(0xFF0B1117)
+                )
+            ) {
+                if (state.isLoadingPayMeGate) {
+                    CircularProgressIndicator(modifier = Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.CreditCard, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (activeFlow == "OFFRAMP") "Open Live Sell / Off-Ramp WebView" else "Open Live Buy / On-Ramp WebView",
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ColdAddressSelectorRows(
-    safeBtcIdx: Int,
-    activeBtcAddr: String,
-    btcCount: Int,
-    onNextBtc: () -> Unit,
-    safeSolAcct: AirGapProtocol.SolanaPublicAccount,
-    solCount: Int,
-    onNextSol: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Cold BTC #$safeBtcIdx (m/84'/0'/0'/0/$safeBtcIdx)", style = MaterialTheme.typography.labelSmall, color = AegisColors.BitcoinOrange)
-            Text(Formatters.shortenAddress(activeBtcAddr, 12, 10), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
-        }
-        if (btcCount > 1) {
-            OutlinedButton(onClick = onNextBtc) { Text("Switch", style = MaterialTheme.typography.labelSmall) }
-        }
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Cold ${safeSolAcct.label} (m/44'/501'/${safeSolAcct.accountIndex}'/0')", style = MaterialTheme.typography.labelSmall, color = AegisColors.SolanaMint)
-            Text(Formatters.shortenAddress(safeSolAcct.address, 12, 10), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = AegisColors.TextPrimary)
-        }
-        if (solCount > 1) {
-            OutlinedButton(onClick = onNextSol) { Text("Switch", style = MaterialTheme.typography.labelSmall) }
-        }
-    }
-}
-
-@Composable
-private fun Ed25519ProofToggle(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    pin: String,
-    onPinChange: (String) -> Unit,
-    subtitle: String
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(AegisColors.ColdCyan.copy(alpha = 0.1f))
-            .border(1.dp, AegisColors.ColdCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-            .clickable { onCheckedChange(!checked) }
-            .padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = AegisColors.ColdCyan)
-                Text("Sign with Cold Vault Key (Ed25519)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = AegisColors.ColdCyan)
-            }
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = AegisColors.TextSecondary)
-        }
-    }
-    if (checked) {
-        OutlinedTextField(
-            value = pin,
-            onValueChange = { if (it.length <= 24) onPinChange(it) },
-            label = { Text("Cold Vault PIN to Sign Proof") },
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 

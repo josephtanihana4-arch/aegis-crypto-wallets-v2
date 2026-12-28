@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import com.aegis.coldwallet.data.ColdPayMeGatePrefs
 import com.aegis.coldwallet.data.ColdWalletRepository
 import com.aegis.coldwallet.data.TrustedColdAddress
+import com.aegis.coldwallet.network.ColdPayMeGateApi
+import com.aegis.coldwallet.network.ColdPayMeGateMethod
 import com.aegis.wallet.core.airgap.AirGapProtocol
 import com.aegis.wallet.core.bitcoin.BitcoinSigner
 import com.aegis.wallet.core.bitcoin.Psbt
@@ -79,6 +81,10 @@ data class ColdWalletUiState(
     val payMeGatePrefs: ColdPayMeGatePrefs = ColdPayMeGatePrefs(),
     val internetPermissionAbsentVerified: Boolean = true,
     val isBusy: Boolean = false,
+    val isLoadingPayMeGate: Boolean = false,
+    val payMeGateHealthy: Boolean? = null,
+    val payMeGateMethods: List<ColdPayMeGateMethod> = emptyList(),
+    val activeWebCheckout: ColdWebCheckoutState? = null,
     val pendingReview: PendingOfflineReview? = null,
     val signedOutput: SignedOfflineOutput? = null,
     val generatedOnRamp: GeneratedColdOnRamp? = null,
@@ -87,10 +93,14 @@ data class ColdWalletUiState(
     val revealedMnemonic: List<String>? = null,
     val statusBanner: String? = null,
     val errorMessage: String? = null
-)
+) {
+    val isPayMeGateReady: Boolean
+        get() = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
+}
 
 class ColdWalletViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = ColdWalletRepository(application.applicationContext)
+    private val payMeGateApi = ColdPayMeGateApi()
 
     private val _state = MutableStateFlow(ColdWalletUiState())
     val state: StateFlow<ColdWalletUiState> = _state.asStateFlow()
@@ -109,6 +119,86 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
                 internetPermissionAbsentVerified = internetDenied
             )
         }
+        if (com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()) {
+            refreshColdPayMeGate(false)
+        }
+    }
+
+    fun refreshColdPayMeGate(forceFetch: Boolean = false) {
+        val apiKey = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.trim()
+        if (apiKey.isEmpty()) return
+        viewModelScope.launch {
+            _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
+            val healthy = runCatching { payMeGateApi.checkHealth() }.getOrDefault(false)
+            val methodsRes = runCatching { payMeGateApi.listPaymentMethods(apiKey, forceFetch) }
+            _state.update { s ->
+                s.copy(
+                    isLoadingPayMeGate = false,
+                    payMeGateHealthy = healthy,
+                    payMeGateMethods = methodsRes.getOrNull() ?: s.payMeGateMethods,
+                    errorMessage = methodsRes.exceptionOrNull()?.message
+                )
+            }
+        }
+    }
+
+    fun launchColdPayMeGateWebView(
+        isSellOffRamp: Boolean,
+        asset: String,
+        methodKeys: List<String>,
+        amountDecimal: String,
+        currency: String,
+        email: String
+    ) {
+        val apiKey = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.trim()
+        val pairing = _state.value.pairingPayload ?: return
+        val btcAddr = pairing.btcReceiveAddress0
+        val solAddr = pairing.solanaAddress
+        val targetAddr = if (asset.equals("SOL", true)) solAddr else btcAddr
+        val flowLabel = if (isSellOffRamp) "Sell / Off-Ramp" else "Buy / On-Ramp"
+
+        viewModelScope.launch {
+            _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null, statusBanner = null) }
+            runCatching {
+                runCatching { payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr) }
+                payMeGateApi.createOrder(
+                    apiKey = apiKey,
+                    amountDecimal = amountDecimal,
+                    currency = currency,
+                    paymentMethodsKeys = methodKeys,
+                    customerEmail = email,
+                    targetAsset = asset,
+                    targetAddress = targetAddr,
+                    description = "Aegis Cold Vault $asset $flowLabel ($amountDecimal $currency)"
+                )
+            }.onSuccess { order ->
+                val badge = if (isSellOffRamp) "OFF-RAMP SELL" else "ON-RAMP"
+                _state.update { s ->
+                    s.copy(
+                        isLoadingPayMeGate = false,
+                        activeWebCheckout = ColdWebCheckoutState(
+                            title = "Cold Vault • $flowLabel ($asset)",
+                            subtitle = "${order.amount} ${order.currency} • Order ${order.orderUUID.take(8)}…",
+                            url = order.checkoutUrl,
+                            modeBadge = badge,
+                            order = order
+                        ),
+                        statusBanner = "Live PayMeGate $flowLabel WebView ready (${order.amount} ${order.currency})"
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        isLoadingPayMeGate = false,
+                        errorMessage = err.message ?: "Failed to create PayMeGate order"
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeColdWebCheckout() {
+        _state.update { it.copy(activeWebCheckout = null) }
     }
 
     fun generateOfflineMnemonic(wordCount: Int = 12): List<String> = Bip39.generateMnemonic(wordCount)
