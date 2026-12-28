@@ -364,6 +364,15 @@ fun HotWalletApp(
                         url = com.aegis.hotwallet.BuildConfig.CHANGENOW_ONRAMP_URL
                     )
                 },
+                onOpenMoonPayOnRamp = { moonPayUrl, asset ->
+                    viewModel.dismissPaymentChoicePopup()
+                    viewModel.openInAppCheckout(
+                        title = "PayBox • MoonPay On-Ramp (Buy ${asset.name})",
+                        subtitle = "Live MoonPay Buy ${asset.name}",
+                        url = moonPayUrl,
+                        modeBadge = "ON-RAMP"
+                    )
+                },
                 onOpenSettings = {
                     viewModel.dismissPaymentChoicePopup()
                     vaultSubTab = VaultSubTab.SETTINGS

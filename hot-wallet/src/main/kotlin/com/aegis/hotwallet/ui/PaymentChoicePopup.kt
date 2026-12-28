@@ -84,6 +84,7 @@ fun PaymentChoicePopup(
     ) -> Unit,
     onSwitchToCreatePage: () -> Unit,
     onOpenChangeNowOnRamp: () -> Unit = {},
+    onOpenMoonPayOnRamp: (url: String, asset: CryptoAsset) -> Unit = { _, _ -> },
     onOpenSettings: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -183,24 +184,29 @@ fun PaymentChoicePopup(
                         Image(
                             painter = painterResource(id = UiSharedR.drawable.ic_provider_paymegate),
                             contentDescription = "PayMeGate",
-                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
+                            modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp))
+                        )
+                        Image(
+                            painter = painterResource(id = UiSharedR.drawable.ic_provider_moonpay),
+                            contentDescription = "MoonPay",
+                            modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp))
                         )
                         Image(
                             painter = painterResource(id = UiSharedR.drawable.ic_provider_changenow),
                             contentDescription = "ChangeNOW",
-                            modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
+                            modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp))
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (state.isColdVaultOnRampTarget) "Cold Vault On-Ramp Terminal" else "PayMeGate & ChangeNOW On-Ramp",
+                            text = if (state.isColdVaultOnRampTarget) "Cold Vault On-Ramp Terminal" else "PayMeGate • MoonPay • ChangeNOW",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                             color = AegisColors.TextPrimary
                         )
                         Text(
-                            text = "Live PayMeGate (20 methods) + ChangeNOW On-Ramp (zero simulation)",
+                            text = "Live PayMeGate (20 methods) + PayBox MoonPay + ChangeNOW",
                             style = MaterialTheme.typography.bodySmall,
                             color = AegisColors.TextSecondary
                         )
@@ -210,22 +216,58 @@ fun PaymentChoicePopup(
                     }
                 }
 
-                // ChangeNOW Live On-Ramp (Buy Crypto) Option Card
-                OutlinedButton(
-                    onClick = onOpenChangeNowOnRamp,
-                    modifier = Modifier.fillMaxWidth()
+                // PayBox • MoonPay + ChangeNOW Live On-Ramp Quick Buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = UiSharedR.drawable.ic_provider_changenow),
-                        contentDescription = "ChangeNOW",
-                        modifier = Modifier.size(20.dp).clip(RoundedCornerShape(4.dp))
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Open ChangeNOW Live On-Ramp (Buy BTC / SOL)",
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                    Button(
+                        onClick = {
+                            val code = if (targetAsset == CryptoAsset.BTC) "btc" else "sol"
+                            val addr = if (targetAsset == CryptoAsset.BTC) {
+                                state.effectiveOnRampBtcAddress
+                            } else {
+                                state.effectiveOnRampSolAddress
+                            }
+                            val encodedAddr = java.net.URLEncoder.encode(addr, "UTF-8")
+                            val fiat = currency.lowercase(java.util.Locale.US)
+                            val url = "https://buy.moonpay.com/v2/buy?currencyCode=$code&baseCurrencyCode=$fiat&walletAddress=$encodedAddr"
+                            onOpenMoonPayOnRamp(url, targetAsset)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF7D00FF),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Image(
+                            painter = painterResource(id = UiSharedR.drawable.ic_provider_moonpay),
+                            contentDescription = "MoonPay",
+                            modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "MoonPay Buy ${targetAsset.name}",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenChangeNowOnRamp,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Image(
+                            painter = painterResource(id = UiSharedR.drawable.ic_provider_changenow),
+                            contentDescription = "ChangeNOW",
+                            modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "ChangeNOW Buy",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
 
                 // Cold Vault Settlement Banner when settling straight into Air-Gapped Cold Storage

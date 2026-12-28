@@ -108,42 +108,48 @@ fun PayMeGateWebCheckoutOverlay(
             contentAlignment = Alignment.TopCenter
         ) {
             val isTablet = maxWidth >= 600.dp
+            val isCompactHeight = maxHeight < 480.dp
             Column(
                 modifier = if (isTablet) {
                     Modifier
                         .fillMaxSize()
-                        .widthIn(max = 860.dp)
-                        .padding(horizontal = 16.dp)
+                        .widthIn(max = 960.dp)
+                        .padding(horizontal = if (isCompactHeight) 8.dp else 16.dp)
                 } else {
                     Modifier.fillMaxSize()
                 }
             ) {
-                // Top Toolbar
+                // Top Toolbar (ultra-compact on sideways tablet / when keyboard is open)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(AegisColors.SurfaceDark)
-                        .padding(horizontal = if (isTablet) 14.dp else 8.dp, vertical = 8.dp),
+                        .padding(
+                            horizontal = if (isTablet) 10.dp else 6.dp,
+                            vertical = if (isCompactHeight) 2.dp else 8.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                 IconButton(onClick = onClose) {
                     Icon(Icons.Default.Close, contentDescription = "Close Checkout", tint = AegisColors.TextPrimary)
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StatusPill(
-                            text = checkout.modeBadge,
-                            color = when (checkout.modeBadge) {
-                                "OFF-RAMP SELL" -> AegisColors.BitcoinOrange
-                                "CRYPTO PAY" -> AegisColors.SolanaPurple
-                                else -> AegisColors.SolanaMint
+                    if (!isCompactHeight) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StatusPill(
+                                text = checkout.modeBadge,
+                                color = when (checkout.modeBadge) {
+                                    "OFF-RAMP SELL" -> AegisColors.BitcoinOrange
+                                    "CRYPTO PAY" -> AegisColors.SolanaPurple
+                                    else -> AegisColors.SolanaMint
+                                }
+                            )
+                            if (isColdVaultTarget) {
+                                StatusPill("COLD", AegisColors.ColdCyan)
                             }
-                        )
-                        if (isColdVaultTarget) {
-                            StatusPill("COLD", AegisColors.ColdCyan)
                         }
                     }
                     Text(
@@ -154,13 +160,15 @@ fun PayMeGateWebCheckoutOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = checkout.subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AegisColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (!isCompactHeight) {
+                        Text(
+                            text = checkout.subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AegisColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 IconButton(onClick = { webViewRef?.reload() }) {
                     Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = AegisColors.TextSecondary)
@@ -173,8 +181,8 @@ fun PayMeGateWebCheckoutOverlay(
                 }
             }
 
-            // 1-Tap Wallet Address Quick-Copy Bar inside WebView (for pasting wallet/refund addresses)
-            if (btcWalletAddress.isNotBlank() || solWalletAddress.isNotBlank()) {
+            // 1-Tap Wallet Address Quick-Copy Bar inside WebView (hidden when keyboard is open / compact landscape height)
+            if (!isCompactHeight && (btcWalletAddress.isNotBlank() || solWalletAddress.isNotBlank())) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -359,55 +367,57 @@ fun PayMeGateWebCheckoutOverlay(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    checkout.quickSendAsset?.let { asset ->
-                        Button(
-                            onClick = {
-                                val clipText = readClipboardText(context)
-                                val parsed = clipText?.let { runCatching { PaymentUriParser.parse(it) }.getOrNull() }
-                                val detectedAsset = when (parsed?.asset) {
-                                    PaymentUriParser.DetectedAsset.BTC -> CryptoAsset.BTC
-                                    PaymentUriParser.DetectedAsset.SOL -> CryptoAsset.SOL
-                                    null -> asset
-                                }
-                                onQuickSendToWallet(detectedAsset, parsed?.address)
-                            },
-                            modifier = Modifier.weight(1.25f),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AegisColors.BitcoinOrange,
-                                contentColor = Color(0xFF1F0E00)
-                            )
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Send ${asset.name} →", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    if (!checkout.directProviderUrl.isNullOrBlank() && currentUrl != checkout.directProviderUrl) {
-                        Button(
-                            onClick = {
-                                currentUrl = checkout.directProviderUrl
-                                webViewRef?.loadUrl(checkout.directProviderUrl)
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AegisColors.SolanaPurple,
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Text("Direct Provider", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { openExternalUrl(context, currentUrl) },
-                        modifier = Modifier.weight(1f)
+                if (!isCompactHeight) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Browser", style = MaterialTheme.typography.labelSmall)
+                        checkout.quickSendAsset?.let { asset ->
+                            Button(
+                                onClick = {
+                                    val clipText = readClipboardText(context)
+                                    val parsed = clipText?.let { runCatching { PaymentUriParser.parse(it) }.getOrNull() }
+                                    val detectedAsset = when (parsed?.asset) {
+                                        PaymentUriParser.DetectedAsset.BTC -> CryptoAsset.BTC
+                                        PaymentUriParser.DetectedAsset.SOL -> CryptoAsset.SOL
+                                        null -> asset
+                                    }
+                                    onQuickSendToWallet(detectedAsset, parsed?.address)
+                                },
+                                modifier = Modifier.weight(1.25f),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AegisColors.BitcoinOrange,
+                                    contentColor = Color(0xFF1F0E00)
+                                )
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Send ${asset.name} →", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (!checkout.directProviderUrl.isNullOrBlank() && currentUrl != checkout.directProviderUrl) {
+                            Button(
+                                onClick = {
+                                    currentUrl = checkout.directProviderUrl
+                                    webViewRef?.loadUrl(checkout.directProviderUrl)
+                                },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AegisColors.SolanaPurple,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("Direct Provider", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { openExternalUrl(context, currentUrl) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Browser", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
