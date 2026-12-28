@@ -5,8 +5,10 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import com.aegis.coldwallet.ui.ColdGoogleSignInGate
 import com.aegis.coldwallet.ui.ColdWalletApp
 import com.aegis.coldwallet.ui.ColdWalletViewModel
+import com.aegis.wallet.ui.theme.AegisWalletTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: ColdWalletViewModel by viewModels()
@@ -19,7 +21,11 @@ class MainActivity : ComponentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
         setContent {
-            ColdWalletApp(viewModel = viewModel)
+            AegisWalletTheme {
+                ColdGoogleSignInGate {
+                    ColdWalletApp(viewModel = viewModel)
+                }
+            }
         }
     }
 }

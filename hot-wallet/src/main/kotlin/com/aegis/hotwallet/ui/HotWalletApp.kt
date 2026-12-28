@@ -778,7 +778,10 @@ private fun PortfolioTab(
     onOpenAddresses: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
-    FirebaseGoogleSignInCard()
+    FirebaseGoogleSignInCard(
+        btcAddress = state.effectiveOnRampBtcAddress,
+        solAddress = state.effectiveOnRampSolAddress
+    )
 
     SectionCard(borderColor = AegisColors.BorderSubtle) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
