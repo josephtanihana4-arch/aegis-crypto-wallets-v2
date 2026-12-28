@@ -451,6 +451,16 @@ fun HotWalletApp(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                var showVideoGuide by remember { mutableStateOf(false) }
+                if (showVideoGuide) {
+                    com.aegis.wallet.ui.components.VideoGuideDialog(onDismiss = { showVideoGuide = false })
+                }
+                OutlinedButton(
+                    onClick = { showVideoGuide = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("▶ Watch 2-Minute Video Guide", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
                 // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),

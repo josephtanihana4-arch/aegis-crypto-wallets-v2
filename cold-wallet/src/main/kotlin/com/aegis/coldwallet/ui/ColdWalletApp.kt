@@ -198,6 +198,17 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                     internetVerifiedOff = state.internetPermissionAbsentVerified
                 )
 
+                var showVideoGuide by remember { mutableStateOf(false) }
+                if (showVideoGuide) {
+                    com.aegis.wallet.ui.components.VideoGuideDialog(onDismiss = { showVideoGuide = false })
+                }
+                OutlinedButton(
+                    onClick = { showVideoGuide = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("▶ Watch 2-Minute Video Guide", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
+
                 state.statusBanner?.let { msg ->
                     SectionCard(
                         borderColor = AegisColors.SuccessGreen,
