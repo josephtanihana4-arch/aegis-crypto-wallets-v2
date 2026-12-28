@@ -47,7 +47,7 @@ object QrCodec {
         val hints = mapOf(
             EncodeHintType.CHARACTER_SET to "UTF-8",
             EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
-            EncodeHintType.MARGIN to 2
+            EncodeHintType.MARGIN to 4
         )
         val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
         val width = matrix.width
@@ -73,6 +73,8 @@ fun StaticQrImage(
     val bitmap = remember(content) { QrCodec.generateQrBitmap(content) }
     Box(
         modifier = modifier
+            .sizeIn(maxWidth = 264.dp, maxHeight = 264.dp)
+            .aspectRatio(1f)
             .clip(RoundedCornerShape(16.dp))
             .background(androidx.compose.ui.graphics.Color.White)
             .padding(12.dp),
@@ -83,8 +85,7 @@ fun StaticQrImage(
             contentDescription = "QR Code",
             contentScale = ContentScale.Fit,
             modifier = Modifier
-                .fillMaxWidth()
-                .sizeIn(maxWidth = 280.dp, maxHeight = 280.dp)
+                .sizeIn(maxWidth = 240.dp, maxHeight = 240.dp)
                 .aspectRatio(1f)
         )
     }
@@ -141,6 +142,8 @@ fun AnimatedAirGapQrDisplay(
         Spacer(modifier = Modifier.height(12.dp))
         Box(
             modifier = Modifier
+                .sizeIn(maxWidth = 264.dp, maxHeight = 264.dp)
+                .aspectRatio(1f)
                 .clip(RoundedCornerShape(14.dp))
                 .background(androidx.compose.ui.graphics.Color.White)
                 .padding(10.dp),
@@ -151,8 +154,7 @@ fun AnimatedAirGapQrDisplay(
                 contentDescription = title,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .sizeIn(maxWidth = 280.dp, maxHeight = 280.dp)
+                    .sizeIn(maxWidth = 244.dp, maxHeight = 244.dp)
                     .aspectRatio(1f)
             )
         }
