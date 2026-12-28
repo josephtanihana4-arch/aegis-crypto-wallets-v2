@@ -108,14 +108,16 @@ fun PayMeGateWebCheckoutOverlay(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
+            val config = androidx.compose.ui.platform.LocalConfiguration.current
+            val isLandscape = config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || maxWidth > maxHeight
             val isTablet = maxWidth >= 600.dp
-            val isCompactHeight = maxHeight < 480.dp
+            val isCompactHeight = isLandscape || maxHeight < 520.dp
             Column(
-                modifier = if (isTablet) {
+                modifier = if (isTablet && !isLandscape) {
                     Modifier
                         .fillMaxSize()
-                        .widthIn(max = 960.dp)
-                        .padding(horizontal = if (isCompactHeight) 8.dp else 16.dp)
+                        .widthIn(max = 860.dp)
+                        .padding(horizontal = 16.dp)
                 } else {
                     Modifier.fillMaxSize()
                 }

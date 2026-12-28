@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.HorizontalDivider
@@ -106,9 +107,12 @@ fun ColdWebCheckoutOverlay(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
+            val config = androidx.compose.ui.platform.LocalConfiguration.current
+            val isLandscape = config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || maxWidth > maxHeight
             val isTablet = maxWidth >= 600.dp
+            val isCompactHeight = isLandscape || maxHeight < 520.dp
             Column(
-                modifier = if (isTablet) {
+                modifier = if (isTablet && !isLandscape) {
                     Modifier
                         .fillMaxSize()
                         .widthIn(max = 860.dp)
@@ -117,12 +121,15 @@ fun ColdWebCheckoutOverlay(
                     Modifier.fillMaxSize()
                 }
             ) {
-                // Top bar
+                // Top bar (compact on sideways phone/tablet or when keyboard is open)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(AegisColors.SurfaceDark)
-                        .padding(horizontal = if (isTablet) 14.dp else 8.dp, vertical = 6.dp),
+                        .padding(
+                            horizontal = if (isTablet) 10.dp else 6.dp,
+                            vertical = if (isCompactHeight) 2.dp else 6.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                 IconButton(onClick = {
@@ -136,10 +143,12 @@ fun ColdWebCheckoutOverlay(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StatusPill(
-                            text = checkout.modeBadge,
-                            color = if (checkout.modeBadge.contains("SELL", true)) AegisColors.BitcoinOrange else AegisColors.SolanaMint
-                        )
+                        if (!isCompactHeight) {
+                            StatusPill(
+                                text = checkout.modeBadge,
+                                color = if (checkout.modeBadge.contains("SELL", true)) AegisColors.BitcoinOrange else AegisColors.SolanaMint
+                            )
+                        }
                         Text(
                             text = checkout.title,
                             style = MaterialTheme.typography.titleSmall,
@@ -150,12 +159,27 @@ fun ColdWebCheckoutOverlay(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    Text(
-                        text = checkout.subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AegisColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    if (!isCompactHeight) {
+                        Text(
+                            text = checkout.subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AegisColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                IconButton(onClick = {
+                    val imm = ctx.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                    webViewRef?.let { wv ->
+                        wv.clearFocus()
+                        imm?.hideSoftInputFromWindow(wv.windowToken, 0)
+                    }
+                }) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Default.KeyboardHide,
+                        contentDescription = "Hide Keyboard",
+                        tint = AegisColors.BitcoinOrange
                     )
                 }
                 IconButton(onClick = { webViewRef?.reload() }) {
