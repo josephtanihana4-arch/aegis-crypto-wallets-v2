@@ -6,10 +6,9 @@
 
 Two separate, production-oriented Android applications built with shared, verified real-blockchain cryptography (zero simulation) for **Bitcoin Mainnet (BIP-84 Native SegWit)** and **Solana Mainnet-Beta (SLIP-0010 Ed25519)**, plus the **`multichain-crypto-wallet`** multi-chain receive/send module (`multichain-wallet/`).
 
-### Direct APK Downloads & 2-Minute Video Guide
-- **[AegisHotWallet.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets/raw/v1.20.0/releases/AegisHotWallet.apk)** — Online Mainnet Hot Wallet + PayMeGate (20 live methods + official logos) + ChangeNOW + Blockchain.com Explorer + Built-In 2-Minute Video Guide
-- **[AegisColdVault.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets/raw/v1.20.0/releases/AegisColdVault.apk)** — Air-Gapped Cold Vault + Offline Signer + PayMeGate & ChangeNOW Pay Terminals + Built-In 2-Minute Video Guide
-- **[Watch 2-Minute Video Guide (aegis-wallet-guide.mp4)](https://github.com/josephtanihana4-arch/aegis-crypto-wallets/raw/v1.20.0/docs/aegis-wallet-guide.mp4)** — Step-by-step walkthrough (also built into both APKs offline)
+### Direct APK Downloads
+- **[AegisHotWallet.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets/raw/v1.21.0/releases/AegisHotWallet.apk)** — Online Mainnet Hot Wallet + PayMeGate (20 live methods + official logos) + ChangeNOW + Blockchain.com Explorer + Live Outbound Balance Approval Guard
+- **[AegisColdVault.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets/raw/v1.21.0/releases/AegisColdVault.apk)** — Air-Gapped Cold Vault + Offline Signer + PayMeGate & ChangeNOW Pay Terminals
 
 ## Separate Android Applications (Two Independent APKs)
 
