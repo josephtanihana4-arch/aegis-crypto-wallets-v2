@@ -9,6 +9,18 @@ Two separate, production-oriented Android applications built with shared, verifi
 | **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing), live Mempool/Solana scanner, live PayMeGate On-Ramp & Off-Ramp (Sell) In-App WebView (20 live methods), **and** watch-only companion for Cold Vault |
 | **Aegis Cold Vault** | `com.aegis.coldvault` | `INTERNET`, `ACCESS_NETWORK_STATE` (PayMeGate On-Ramp/Off-Ramp WebView only), `CAMERA` | Dual-encrypted offline key generator, human-readable PSBT/Solana verifier & offline signer, plus direct in-app PayMeGate On-Ramp & Off-Ramp (Sell) WebView |
 
+## What's New in v1.9.0
+
+- **All 3 Zero-Secret-Leak PayMeGate Deployment Options Supported Together**:
+  1. **Stateless Cloudflare Worker Relay (`paymegate-relay/` — Zero SQL, Zero Google Cloud, Zero Secrets in Public APKs)**:
+     - Holds your `PAYMEGATE_API_KEY` exclusively as an encrypted Cloudflare Worker secret (`npx wrangler secret put PAYMEGATE_API_KEY`).
+     - Lets **Public APK** users launch live PayMeGate On-Ramp & Off-Ramp (Sell) WebViews across all 20 live payment methods with **zero user API key prompt** while **permanently blocking `PUT /v1/wallet`** (HTTP 403) so nobody can hijack your BTC or SOL payout addresses.
+     - Supported in BOTH apps via build-time `PAYMEGATE_RELAY_URL` (`BuildConfig.DEFAULT_PAYMEGATE_RELAY_URL`) OR device-local Settings in Public builds (`RELAY LIVE` status).
+  2. **Ready-to-Install PrivateLive APKs (`aegis-crypto-wallets-private` & Project Resources)**:
+     - Build with `PAYMEGATE_API_KEY` injected at build time for instant `PRIVATE LIVE` zero-setup background mode with zero server needed.
+  3. **GitHub Actions Encrypted-Secrets CI/CD Workflow (`.github/workflows/build-apks.yml`)**:
+     - Runs all relay + Android unit tests on every push/PR and supports manual `workflow_dispatch` builds for both **`public`** (verified 0 `pmg_live_` secrets, optional `vars.PAYMEGATE_RELAY_URL`) and **`private-live`** (using GitHub Encrypted Secrets `PAYMEGATE_API_KEY`, `HOT_KEYSTORE_BASE64`, `HOT_KEYSTORE_PASS`, `HOT_KEY_PASS`, `COLD_KEYSTORE_BASE64`, `COLD_KEYSTORE_PASS`, `COLD_KEY_PASS`).
+
 ## What's New in v1.8.1
 
 - **Fixed PayMeGate UI & Checkout Popups in BOTH Apps (`Aegis Hot Wallet` & `Aegis Cold Vault`)**:

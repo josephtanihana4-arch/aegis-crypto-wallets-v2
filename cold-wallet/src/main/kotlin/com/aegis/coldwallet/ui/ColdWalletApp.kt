@@ -281,7 +281,7 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                     )
                     ColdTab.SECURITY -> ColdSecurityTab(
                         state = state,
-                        onSavePayMeGatePrefs = { key, email -> viewModel.savePayMeGatePrefs(key, email) },
+                        onSavePayMeGatePrefs = { key, email, relay -> viewModel.savePayMeGatePrefs(key, email, relay) },
                         onRevealSeed = { pin -> viewModel.revealMnemonic(pin) },
                         onHideSeed = { viewModel.hideMnemonic() },
                         onWipeVault = { viewModel.wipeColdVault() }
@@ -1090,7 +1090,7 @@ private fun ColdPairAndKeysTab(
 @Composable
 private fun ColdSecurityTab(
     state: ColdWalletUiState,
-    onSavePayMeGatePrefs: (String, String) -> Unit,
+    onSavePayMeGatePrefs: (String, String, String) -> Unit,
     onRevealSeed: (String) -> Unit,
     onHideSeed: () -> Unit,
     onWipeVault: () -> Unit
@@ -1100,7 +1100,7 @@ private fun ColdSecurityTab(
     var confirmWipe by remember { mutableStateOf(false) }
     var pmgApiKey by remember(state.payMeGatePrefs.apiKey) { mutableStateOf(state.payMeGatePrefs.apiKey) }
     var pmgEmail by remember(state.payMeGatePrefs.receiptEmail) { mutableStateOf(state.payMeGatePrefs.receiptEmail) }
-    var showApiKeyQr by remember { mutableStateOf(false) }
+    var pmgRelayUrl by remember(state.payMeGatePrefs.relayUrl) { mutableStateOf(state.payMeGatePrefs.relayUrl) }
 
     SectionCard(borderColor = AegisColors.ColdCyan) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1136,24 +1136,38 @@ private fun ColdSecurityTab(
                     modifier = Modifier.weight(1f)
                 )
                 StatusPill(
-                    text = if (state.isPayMeGateReady) "PRIVATE LIVE" else "KEY NEEDED",
+                    text = when {
+                        state.isUsingRelayMode -> "RELAY LIVE"
+                        state.isPayMeGateReady -> "PRIVATE LIVE"
+                        else -> "KEY OR RELAY"
+                    },
                     color = if (state.isPayMeGateReady) AegisColors.SuccessGreen else AegisColors.WarningAmber
                 )
             }
             Text(
-                text = if (state.hasBuiltInPayMeGateKey) {
-                    "Private PayMeGate On-Ramp & Off-Ramp run together automatically in the background via your built-in merchant API key (zero simulation)."
-                } else {
-                    "Public Open-Source APK build (no secret key embedded for GitHub safety). Install the PrivateLive APK from your private repo for zero-setup access, or save your PayMeGate merchant key locally on this device below."
+                text = when {
+                    state.hasBuiltInPayMeGateKey ->
+                        "Private PayMeGate On-Ramp & Off-Ramp run together automatically in the background via your built-in merchant API key (zero simulation)."
+                    state.hasBuiltInPayMeGateRelay ->
+                        "Connected automatically via your stateless PayMeGate Cloudflare Worker relay (zero secrets on device, payout wallet changes blocked, zero simulation)."
+                    else ->
+                        "Public Open-Source APK (zero secrets embedded). Install the PrivateLive APK for zero-setup access, OR enter your stateless Cloudflare Worker Relay URL or device-local PayMeGate key below."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
-            if (!state.hasBuiltInPayMeGateKey) {
+            if (!state.hasBuiltInPayMeGate) {
+                OutlinedTextField(
+                    value = pmgRelayUrl,
+                    onValueChange = { pmgRelayUrl = it },
+                    label = { Text("Cloudflare Worker Relay URL (https://...workers.dev)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 OutlinedTextField(
                     value = pmgApiKey,
                     onValueChange = { pmgApiKey = it },
-                    label = { Text("PayMeGate Merchant API Key (device-local)") },
+                    label = { Text("Or PayMeGate Merchant API Key (device-local)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1168,9 +1182,9 @@ private fun ColdSecurityTab(
                 modifier = Modifier.fillMaxWidth()
             )
             Button(
-                onClick = { onSavePayMeGatePrefs(pmgApiKey, pmgEmail) },
+                onClick = { onSavePayMeGatePrefs(pmgApiKey, pmgEmail, pmgRelayUrl) },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text(if (state.hasBuiltInPayMeGateKey) "Save Receipt Email" else "Save PayMeGate Settings") }
+            ) { Text(if (state.hasBuiltInPayMeGate) "Save Receipt Email" else "Save PayMeGate Settings") }
         }
     }
 

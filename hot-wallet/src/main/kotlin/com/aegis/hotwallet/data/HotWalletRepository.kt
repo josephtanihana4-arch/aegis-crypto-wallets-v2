@@ -36,7 +36,8 @@ data class HotWalletSettings(
     val customBtcApiUrl: String = "",
     val customSolRpcUrl: String = "",
     val payMeGateCustomerEmail: String = "",
-    val payMeGateApiKey: String = ""
+    val payMeGateApiKey: String = "",
+    val payMeGateRelayUrl: String = ""
 )
 
 @Serializable
@@ -93,6 +94,10 @@ class HotWalletRepository(context: Context) {
     fun getBackgroundPayMeGateApiKey(): String =
         com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.trim()
             .ifEmpty { getSettings().payMeGateApiKey.trim() }
+
+    fun getBackgroundPayMeGateRelayUrl(): String =
+        com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_RELAY_URL.trim().trimEnd('/')
+            .ifEmpty { getSettings().payMeGateRelayUrl.trim().trimEnd('/') }
 
     fun getSettings(): HotWalletSettings {
         val raw = prefs.getString(KEY_SETTINGS, null)

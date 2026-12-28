@@ -13,13 +13,19 @@ android {
         applicationId = "com.aegis.coldvault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.8.1"
+        versionCode = 14
+        versionName = "1.9.0"
 
         val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
+        val defaultRelayUrl = (System.getenv("PAYMEGATE_RELAY_URL") ?: "")
+            .trim()
+            .trimEnd('/')
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
         buildConfigField("String", "DEFAULT_PAYMEGATE_API_KEY", "\"$defaultPmgKey\"")
+        buildConfigField("String", "DEFAULT_PAYMEGATE_RELAY_URL", "\"$defaultRelayUrl\"")
     }
 
     signingConfigs {

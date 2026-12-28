@@ -96,8 +96,17 @@ data class ColdWalletUiState(
 ) {
     val hasBuiltInPayMeGateKey: Boolean
         get() = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
+    val hasBuiltInPayMeGateRelay: Boolean
+        get() = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_RELAY_URL.isNotBlank()
+    val hasBuiltInPayMeGate: Boolean
+        get() = hasBuiltInPayMeGateKey || hasBuiltInPayMeGateRelay
+    val effectivePayMeGateRelayUrl: String
+        get() = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_RELAY_URL.trim().trimEnd('/')
+            .ifEmpty { payMeGatePrefs.relayUrl.trim().trimEnd('/') }
+    val isUsingRelayMode: Boolean
+        get() = !hasBuiltInPayMeGateKey && payMeGatePrefs.apiKey.isBlank() && effectivePayMeGateRelayUrl.isNotBlank()
     val isPayMeGateReady: Boolean
-        get() = hasBuiltInPayMeGateKey || payMeGatePrefs.apiKey.isNotBlank()
+        get() = hasBuiltInPayMeGateKey || payMeGatePrefs.apiKey.isNotBlank() || effectivePayMeGateRelayUrl.isNotBlank()
 }
 
 class ColdWalletViewModel(application: Application) : AndroidViewModel(application) {
@@ -110,6 +119,10 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
     private fun effectivePayMeGateApiKey(): String =
         com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.trim()
             .ifEmpty { _state.value.payMeGatePrefs.apiKey.trim() }
+
+    private fun effectivePayMeGateRelayUrl(): String =
+        com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_RELAY_URL.trim().trimEnd('/')
+            .ifEmpty { _state.value.payMeGatePrefs.relayUrl.trim().trimEnd('/') }
 
     init {
         val internetDenied = ContextCompat.checkSelfPermission(
@@ -125,18 +138,19 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
                 internetPermissionAbsentVerified = internetDenied
             )
         }
-        if (effectivePayMeGateApiKey().isNotEmpty()) {
+        if (effectivePayMeGateApiKey().isNotEmpty() || effectivePayMeGateRelayUrl().isNotEmpty()) {
             refreshColdPayMeGate(false)
         }
     }
 
     fun refreshColdPayMeGate(forceFetch: Boolean = false) {
         val apiKey = effectivePayMeGateApiKey()
-        if (apiKey.isEmpty()) return
+        val relayUrl = effectivePayMeGateRelayUrl()
+        if (apiKey.isEmpty() && relayUrl.isEmpty()) return
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
-            val healthy = runCatching { payMeGateApi.checkHealth() }.getOrDefault(false)
-            val methodsRes = runCatching { payMeGateApi.listPaymentMethods(apiKey, forceFetch) }
+            val healthy = runCatching { payMeGateApi.checkHealth(relayUrl) }.getOrDefault(false)
+            val methodsRes = runCatching { payMeGateApi.listPaymentMethods(apiKey, forceFetch, relayUrl) }
             _state.update { s ->
                 s.copy(
                     isLoadingPayMeGate = false,
@@ -157,6 +171,7 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
         email: String
     ) {
         val apiKey = effectivePayMeGateApiKey()
+        val relayUrl = effectivePayMeGateRelayUrl()
         val pairing = _state.value.pairingPayload ?: return
         val btcAddr = pairing.btcReceiveAddress0
         val solAddr = pairing.solanaAddress
@@ -166,7 +181,9 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null, statusBanner = null) }
             runCatching {
-                runCatching { payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr) }
+                if (apiKey.isNotEmpty()) {
+                    runCatching { payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr) }
+                }
                 payMeGateApi.createOrder(
                     apiKey = apiKey,
                     amountDecimal = amountDecimal,
@@ -175,7 +192,8 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
                     customerEmail = email,
                     targetAsset = asset,
                     targetAddress = targetAddr,
-                    description = "Aegis Cold Vault $asset $flowLabel ($amountDecimal $currency)"
+                    description = "Aegis Cold Vault $asset $flowLabel ($amountDecimal $currency)",
+                    relayUrl = relayUrl
                 )
             }.onSuccess { order ->
                 val badge = if (isSellOffRamp) "OFF-RAMP SELL" else "ON-RAMP"
@@ -410,8 +428,15 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
         _state.update { it.copy(generatedOnRamp = null) }
     }
 
-    fun savePayMeGatePrefs(apiKey: String, receiptEmail: String) {
-        val saved = repo.savePayMeGatePrefs(ColdPayMeGatePrefs(apiKey = apiKey, receiptEmail = receiptEmail))
+    fun savePayMeGatePrefs(apiKey: String, receiptEmail: String, relayUrl: String = "") {
+        val cleanRelay = relayUrl.trim().trimEnd('/')
+        if (cleanRelay.isNotEmpty() && !cleanRelay.startsWith("https://")) {
+            _state.update { it.copy(errorMessage = "PayMeGate Relay URL must start with https://") }
+            return
+        }
+        val saved = repo.savePayMeGatePrefs(
+            ColdPayMeGatePrefs(apiKey = apiKey, receiptEmail = receiptEmail, relayUrl = cleanRelay)
+        )
         _state.update {
             it.copy(
                 payMeGatePrefs = saved,
@@ -419,7 +444,7 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
                 statusBanner = "Saved PayMeGate settings on this device."
             )
         }
-        if (effectivePayMeGateApiKey().isNotEmpty()) {
+        if (effectivePayMeGateApiKey().isNotEmpty() || effectivePayMeGateRelayUrl().isNotEmpty()) {
             refreshColdPayMeGate(true)
         }
     }

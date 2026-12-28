@@ -1,0 +1,130 @@
+name: Build & Test Aegis APKs
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "Build mode: 'public' (zero secret key, optional PAYMEGATE_RELAY_URL) or 'private-live' (embeds secrets.PAYMEGATE_API_KEY)"
+        required: true
+        default: "public"
+        type: choice
+        options:
+          - public
+          - private-live
+
+permissions:
+  contents: read
+
+jobs:
+  test-relay:
+    name: Test Stateless PayMeGate Relay (Node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run relay security & unit tests
+        working-directory: paymegate-relay
+        run: npm test
+
+  test-and-build-android:
+    name: Test & Build Android APKs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Run unit tests (crypto-core, hot-wallet, cold-wallet)
+        env:
+          PAYMEGATE_API_KEY: ""
+          PAYMEGATE_RELAY_URL: ""
+        run: gradle :crypto-core:test :hot-wallet:testReleaseUnitTest :cold-wallet:testReleaseUnitTest --no-daemon
+
+      - name: Decode signing keystores (if configured in GitHub Secrets)
+        id: keystores
+        env:
+          HOT_KEYSTORE_BASE64: ${{ secrets.HOT_KEYSTORE_BASE64 }}
+          COLD_KEYSTORE_BASE64: ${{ secrets.COLD_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p keystore
+          if [ -n "$HOT_KEYSTORE_BASE64" ] && [ -n "$COLD_KEYSTORE_BASE64" ]; then
+            echo "$HOT_KEYSTORE_BASE64" | base64 -d > keystore/hot-wallet-release.p12
+            echo "$COLD_KEYSTORE_BASE64" | base64 -d > keystore/cold-wallet-release.p12
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "Signing keystores not set in secrets — will build debug APKs on CI."
+          fi
+
+      - name: Assemble signed release APKs (using GitHub Encrypted Secrets)
+        if: steps.keystores.outputs.signed == 'true'
+        env:
+          BUILD_MODE: ${{ inputs.build_mode || 'public' }}
+          SECRET_PMG_KEY: ${{ secrets.PAYMEGATE_API_KEY }}
+          VAR_RELAY_URL: ${{ vars.PAYMEGATE_RELAY_URL }}
+          HOT_KEYSTORE_PASS: ${{ secrets.HOT_KEYSTORE_PASS }}
+          HOT_KEY_PASS: ${{ secrets.HOT_KEY_PASS }}
+          COLD_KEYSTORE_PASS: ${{ secrets.COLD_KEYSTORE_PASS }}
+          COLD_KEY_PASS: ${{ secrets.COLD_KEY_PASS }}
+        run: |
+          if [ "$BUILD_MODE" = "private-live" ]; then
+            if [ -z "$SECRET_PMG_KEY" ]; then
+              echo "::error::Add PAYMEGATE_API_KEY under Settings -> Secrets and variables -> Actions -> Secrets first."
+              exit 1
+            fi
+            export PAYMEGATE_API_KEY="$SECRET_PMG_KEY"
+            export PAYMEGATE_RELAY_URL=""
+          else
+            export PAYMEGATE_API_KEY=""
+            export PAYMEGATE_RELAY_URL="$VAR_RELAY_URL"
+          fi
+          gradle :hot-wallet:assembleRelease :cold-wallet:assembleRelease --no-daemon
+
+          mkdir -p ci-artifacts
+          SUFFIX=$([ "$BUILD_MODE" = "private-live" ] && echo "PrivateLive" || echo "Public")
+          cp hot-wallet/build/outputs/apk/release/hot-wallet-release.apk "ci-artifacts/AegisHotWallet-${SUFFIX}.apk"
+          cp cold-wallet/build/outputs/apk/release/cold-wallet-release.apk "ci-artifacts/AegisColdVault-${SUFFIX}.apk"
+
+      - name: Verify Public build contains ZERO secrets
+        if: steps.keystores.outputs.signed == 'true' && (inputs.build_mode || 'public') == 'public'
+        run: |
+          python3 - <<'PY'
+          import sys, zipfile
+          for apk in ["ci-artifacts/AegisHotWallet-Public.apk", "ci-artifacts/AegisColdVault-Public.apk"]:
+              with zipfile.ZipFile(apk) as zf:
+                  for name in zf.namelist():
+                      if b"pmg_live_" in zf.read(name):
+                          print("ERROR: Secret leaked into public APK:", apk, name)
+                          sys.exit(1)
+          print("Verified: 0 pmg_live_ secrets in public APKs.")
+          PY
+
+      - name: Upload signed APK artifacts (private to repository maintainers for private-live)
+        if: steps.keystores.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegis-apks-${{ inputs.build_mode || 'public' }}
+          path: ci-artifacts/*.apk
+          retention-days: 14
+
+      - name: Build debug APKs (PR / unsigned CI verification)
+        if: steps.keystores.outputs.signed != 'true'
+        env:
+          PAYMEGATE_API_KEY: ""
+          PAYMEGATE_RELAY_URL: ""
+        run: gradle :hot-wallet:assembleDebug :cold-wallet:assembleDebug --no-daemon

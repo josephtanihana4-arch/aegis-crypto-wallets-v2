@@ -1,0 +1,16 @@
+name = "aegis-paymegate-relay"
+main = "src/worker.js"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[vars]
+# Optional: set to "true" only if you also want public read-only GET /v1/wallet status checks.
+# PUT /v1/wallet is ALWAYS blocked unconditionally to prevent payout address hijacking.
+ALLOW_PUBLIC_WALLET_READ = "true"
+ALLOW_PUBLIC_PRODUCTS_READ = "true"
+
+# Required secret (set via `npx wrangler secret put PAYMEGATE_API_KEY` — NEVER hardcode here):
+#   PAYMEGATE_API_KEY
+#
+# Optional admin secret (set via `npx wrangler secret put RELAY_ADMIN_TOKEN`):
+#   Required only if you want to allow POST/PATCH /v1/products through the relay via X-Relay-Admin-Token.

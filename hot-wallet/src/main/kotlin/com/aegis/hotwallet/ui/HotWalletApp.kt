@@ -2176,6 +2176,7 @@ private fun VaultSettingsTab(
     var customSolUrl by remember(state.settings) { mutableStateOf(state.settings.customSolRpcUrl) }
     var payMeGateEmail by remember(state.settings) { mutableStateOf(state.settings.payMeGateCustomerEmail) }
     var payMeGateApiKey by remember(state.settings) { mutableStateOf(state.settings.payMeGateApiKey) }
+    var payMeGateRelayUrl by remember(state.settings) { mutableStateOf(state.settings.payMeGateRelayUrl) }
     var revealPin by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
 
@@ -2230,24 +2231,38 @@ private fun VaultSettingsTab(
                     modifier = Modifier.weight(1f)
                 )
                 StatusPill(
-                    text = if (state.isPaymentServiceReady) "PRIVATE LIVE" else "KEY NEEDED",
+                    text = when {
+                        state.isUsingRelayMode -> "RELAY LIVE"
+                        state.isPaymentServiceReady -> "PRIVATE LIVE"
+                        else -> "KEY OR RELAY"
+                    },
                     color = if (state.isPaymentServiceReady) AegisColors.SuccessGreen else AegisColors.WarningAmber
                 )
             }
             Text(
-                text = if (state.hasBuiltInPayMeGateKey) {
-                    "Private PayMeGate On-Ramp & Off-Ramp run together automatically in the background via your built-in merchant API key (zero Cloud SQL, zero simulation)."
-                } else {
-                    "Public Open-Source APK build (no secret key embedded for GitHub safety). Install the PrivateLive APK from your private repo for zero-setup background access, or save your PayMeGate merchant key locally on this device below."
+                text = when {
+                    state.hasBuiltInPayMeGateKey ->
+                        "Private PayMeGate On-Ramp & Off-Ramp run together automatically in the background via your built-in merchant API key (zero Cloud SQL, zero simulation)."
+                    state.hasBuiltInPayMeGateRelay ->
+                        "Connected automatically via your stateless PayMeGate Cloudflare Worker relay (zero secrets on device, payout wallet changes blocked, zero simulation)."
+                    else ->
+                        "Public Open-Source APK (zero secrets embedded). Install the PrivateLive APK for zero-setup access, OR enter your stateless Cloudflare Worker Relay URL or device-local PayMeGate key below."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
-            if (!state.hasBuiltInPayMeGateKey) {
+            if (!state.hasBuiltInPayMeGate) {
+                OutlinedTextField(
+                    value = payMeGateRelayUrl,
+                    onValueChange = { payMeGateRelayUrl = it },
+                    label = { Text("Cloudflare Worker Relay URL (https://...workers.dev)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 OutlinedTextField(
                     value = payMeGateApiKey,
                     onValueChange = { payMeGateApiKey = it },
-                    label = { Text("PayMeGate Merchant API Key (device-local)") },
+                    label = { Text("Or PayMeGate Merchant API Key (device-local)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -2270,13 +2285,14 @@ private fun VaultSettingsTab(
                             customBtcApiUrl = customBtcUrl,
                             customSolRpcUrl = customSolUrl,
                             payMeGateCustomerEmail = payMeGateEmail,
-                            payMeGateApiKey = payMeGateApiKey
+                            payMeGateApiKey = payMeGateApiKey,
+                            payMeGateRelayUrl = payMeGateRelayUrl
                         )
                     )
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = AegisColors.SolanaPurple, contentColor = Color.White)
-            ) { Text(if (state.hasBuiltInPayMeGateKey) "Save Receipt Email" else "Save PayMeGate Settings") }
+            ) { Text(if (state.hasBuiltInPayMeGate) "Save Receipt Email" else "Save PayMeGate Settings") }
         }
     }
 
@@ -2327,7 +2343,8 @@ private fun VaultSettingsTab(
                             customBtcApiUrl = customBtcUrl,
                             customSolRpcUrl = customSolUrl,
                             payMeGateCustomerEmail = payMeGateEmail,
-                            payMeGateApiKey = payMeGateApiKey
+                            payMeGateApiKey = payMeGateApiKey,
+                            payMeGateRelayUrl = payMeGateRelayUrl
                         )
                     )
                 },

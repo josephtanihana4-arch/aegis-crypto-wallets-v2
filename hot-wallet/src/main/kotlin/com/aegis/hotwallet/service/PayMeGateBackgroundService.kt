@@ -83,7 +83,8 @@ class PayMeGateBackgroundService : Service() {
 
     private suspend fun runLiveSyncCycle(forceFetchMethods: Boolean) {
         val apiKey = repo.getBackgroundPayMeGateApiKey()
-        if (apiKey.isEmpty()) {
+        val relayUrl = repo.getBackgroundPayMeGateRelayUrl()
+        if (apiKey.isEmpty() && relayUrl.isEmpty()) {
             _snapshot.value = _snapshot.value.copy(
                 running = true,
                 healthy = null
@@ -94,19 +95,19 @@ class PayMeGateBackgroundService : Service() {
         val terminal = setOf("COMPLETED", "PAID", "SETTLED", "CANCELLED", "CANCELED", "EXPIRED", "FAILED", "REFUNDED")
         var errMsg: String? = null
         try {
-            val healthy = runCatching { api.checkHealth() }.getOrDefault(false)
-            val methods = runCatching { api.listPaymentMethods(apiKey, forceFetchMethods) }.getOrElse {
+            val healthy = runCatching { api.checkHealth(relayUrl) }.getOrDefault(false)
+            val methods = runCatching { api.listPaymentMethods(apiKey, forceFetchMethods, relayUrl) }.getOrElse {
                 errMsg = it.message
                 _snapshot.value.methods
             }
-            val wallet = runCatching { api.getWalletConfig(apiKey) }.getOrNull() ?: _snapshot.value.wallet
-            val pages = runCatching { api.listProductPages(apiKey) }.getOrNull() ?: _snapshot.value.pages
+            val wallet = runCatching { api.getWalletConfig(apiKey, relayUrl) }.getOrNull() ?: _snapshot.value.wallet
+            val pages = runCatching { api.listProductPages(apiKey, relayUrl) }.getOrNull() ?: _snapshot.value.pages
 
             var orders = repo.getPayMeGateOrders()
             val pending = orders.filterNot { it.status.uppercase() in terminal }.take(10)
             for (ord in pending) {
                 runCatching {
-                    api.getOrder(apiKey, ord.orderUUID, ord.targetAsset, ord.targetAddress)
+                    api.getOrder(apiKey, ord.orderUUID, ord.targetAsset, ord.targetAddress, relayUrl)
                 }.onSuccess { updated ->
                     orders = repo.upsertPayMeGateOrder(updated)
                 }

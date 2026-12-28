@@ -220,8 +220,17 @@ data class HotWalletUiState(
     val hasCryptoMethod: Boolean get() = payMeGateMethods.any { it.isCrypto }
     val hasBuiltInPayMeGateKey: Boolean
         get() = com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
+    val hasBuiltInPayMeGateRelay: Boolean
+        get() = com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_RELAY_URL.isNotBlank()
+    val hasBuiltInPayMeGate: Boolean
+        get() = hasBuiltInPayMeGateKey || hasBuiltInPayMeGateRelay
+    val effectivePayMeGateRelayUrl: String
+        get() = com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_RELAY_URL.trim().trimEnd('/')
+            .ifEmpty { settings.payMeGateRelayUrl.trim().trimEnd('/') }
+    val isUsingRelayMode: Boolean
+        get() = !hasBuiltInPayMeGateKey && settings.payMeGateApiKey.isBlank() && effectivePayMeGateRelayUrl.isNotBlank()
     val isPaymentServiceReady: Boolean
-        get() = hasBuiltInPayMeGateKey || settings.payMeGateApiKey.isNotBlank()
+        get() = hasBuiltInPayMeGateKey || settings.payMeGateApiKey.isNotBlank() || effectivePayMeGateRelayUrl.isNotBlank()
 
     val effectiveOnRampBtcAddress: String
         get() = incomingColdOnRamp?.request?.btcAddress?.takeIf { it.isNotBlank() } ?: activeBtcReceiveAddress
@@ -305,7 +314,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             refreshPortfolio()
         }
         PayMeGateBackgroundService.startOrSync(getApplication(), forceSync = false)
-        if (repo.getBackgroundPayMeGateApiKey().isNotEmpty()) {
+        if (repo.getBackgroundPayMeGateApiKey().isNotEmpty() || repo.getBackgroundPayMeGateRelayUrl().isNotEmpty()) {
             refreshPayMeGate()
         }
     }
@@ -1157,7 +1166,8 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshPayMeGate(forceFetchMethods: Boolean = false) {
         val apiKey = repo.getBackgroundPayMeGateApiKey()
-        if (apiKey.isEmpty()) {
+        val relayUrl = repo.getBackgroundPayMeGateRelayUrl()
+        if (apiKey.isEmpty() && relayUrl.isEmpty()) {
             _state.update {
                 it.copy(
                     payMeGateHealthy = null,
@@ -1171,17 +1181,17 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         PayMeGateBackgroundService.startOrSync(getApplication(), forceSync = forceFetchMethods)
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
-            val healthJob = async { runCatching { payMeGateApi.checkHealth() }.getOrDefault(false) }
-            val walletJob = async { runCatching { payMeGateApi.getWalletConfig(apiKey) } }
-            val methodsJob = async { runCatching { payMeGateApi.listPaymentMethods(apiKey, forceFetchMethods) } }
-            val pagesJob = async { runCatching { payMeGateApi.listProductPages(apiKey) } }
+            val healthJob = async { runCatching { payMeGateApi.checkHealth(relayUrl) }.getOrDefault(false) }
+            val walletJob = async { runCatching { payMeGateApi.getWalletConfig(apiKey, relayUrl) } }
+            val methodsJob = async { runCatching { payMeGateApi.listPaymentMethods(apiKey, forceFetchMethods, relayUrl) } }
+            val pagesJob = async { runCatching { payMeGateApi.listProductPages(apiKey, relayUrl) } }
 
             val healthy = healthJob.await()
             val walletRes = walletJob.await()
             val methodsRes = methodsJob.await()
             val pagesRes = pagesJob.await()
-            val err = walletRes.exceptionOrNull()?.message
-                ?: methodsRes.exceptionOrNull()?.message
+            val err = methodsRes.exceptionOrNull()?.message
+                ?: walletRes.exceptionOrNull()?.message
                 ?: pagesRes.exceptionOrNull()?.message
 
             _state.update { s ->
@@ -1200,6 +1210,13 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
     fun syncMyAddressesToPayMeGate() {
         val s = _state.value
         val apiKey = repo.getBackgroundPayMeGateApiKey()
+        val relayUrl = repo.getBackgroundPayMeGateRelayUrl()
+        if (apiKey.isEmpty() && relayUrl.isNotEmpty()) {
+            _state.update {
+                it.copy(statusBanner = "Payout wallet sync is merchant-only and protected by your Cloudflare Relay.")
+            }
+            return
+        }
         val btcAddr = s.effectiveOnRampBtcAddress.takeIf { it.isNotBlank() }
         val solAddr = s.effectiveOnRampSolAddress.takeIf { it.isNotBlank() }
         if (btcAddr == null && solAddr == null) return
@@ -1207,7 +1224,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
             runCatching {
-                payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr)
+                payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr, relayUrl)
             }.onSuccess { updated ->
                 val targetLabel = if (s.isColdVaultOnRampTarget) "Cold Vault (${s.effectiveOnRampVaultLabel})" else "Aegis Hot Wallet"
                 _state.update {
@@ -1242,6 +1259,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         val s = _state.value
         val apiKey = repo.getBackgroundPayMeGateApiKey()
+        val relayUrl = repo.getBackgroundPayMeGateRelayUrl()
         val btcAddr = s.effectiveOnRampBtcAddress.takeIf { it.isNotBlank() }
         val solAddr = s.effectiveOnRampSolAddress.takeIf { it.isNotBlank() }
         val targetAddr = if (targetAsset == CryptoAsset.BTC) btcAddr.orEmpty() else solAddr.orEmpty()
@@ -1252,7 +1270,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null, statusBanner = null) }
             runCatching {
                 var latestWallet = s.payMeGateWallet
-                if (autoSyncBtcAndSol && (btcAddr != null || solAddr != null)) {
+                if (autoSyncBtcAndSol && apiKey.isNotEmpty() && (btcAddr != null || solAddr != null)) {
                     latestWallet = payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr)
                 }
                 val cleanEmail = customerEmail.trim()
@@ -1270,7 +1288,8 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     customerFullName = customerFullName.takeIf { it.isNotBlank() },
                     targetAsset = targetAsset.name,
                     targetAddress = targetAddr,
-                    description = customDescription
+                    description = customDescription,
+                    relayUrl = relayUrl
                 )
                 order to latestWallet
             }.onSuccess { (order, latestWallet) ->
@@ -1348,6 +1367,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         val s = _state.value
         val apiKey = repo.getBackgroundPayMeGateApiKey()
+        val relayUrl = repo.getBackgroundPayMeGateRelayUrl()
         val btcAddr = s.effectiveOnRampBtcAddress.takeIf { it.isNotBlank() }
         val solAddr = s.effectiveOnRampSolAddress.takeIf { it.isNotBlank() }
 
@@ -1355,7 +1375,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null, statusBanner = null) }
             runCatching {
                 var latestWallet = s.payMeGateWallet
-                if (autoSyncBtcAndSol && (btcAddr != null || solAddr != null)) {
+                if (autoSyncBtcAndSol && apiKey.isNotEmpty() && (btcAddr != null || solAddr != null)) {
                     latestWallet = payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr)
                 }
                 val page = payMeGateApi.createProductPage(
@@ -1368,7 +1388,8 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     allowPriceOverride = allowPriceOverride,
                     btcAddress = btcAddr,
                     solAddress = solAddr,
-                    acceptedNetworksLabel = acceptedNetworksLabel
+                    acceptedNetworksLabel = acceptedNetworksLabel,
+                    relayUrl = relayUrl
                 )
                 page to latestWallet
             }.onSuccess { (page, latestWallet) ->
@@ -1405,10 +1426,11 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun togglePayMeGatePageActive(page: PayMeGateProductPage) {
         val apiKey = repo.getBackgroundPayMeGateApiKey()
+        val relayUrl = repo.getBackgroundPayMeGateRelayUrl()
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
             runCatching {
-                payMeGateApi.setProductPageActive(apiKey, page.productUUID, !page.active)
+                payMeGateApi.setProductPageActive(apiKey, page.productUUID, !page.active, relayUrl)
             }.onSuccess { updatedPage ->
                 val updatedPages = _state.value.payMeGatePages.map {
                     if (it.productUUID == updatedPage.productUUID) updatedPage else it
@@ -1433,10 +1455,11 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshPayMeGateOrder(order: PayMeGateOrderRecord) {
         val apiKey = repo.getBackgroundPayMeGateApiKey()
+        val relayUrl = repo.getBackgroundPayMeGateRelayUrl()
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
             runCatching {
-                payMeGateApi.getOrder(apiKey, order.orderUUID, order.targetAsset, order.targetAddress)
+                payMeGateApi.getOrder(apiKey, order.orderUUID, order.targetAsset, order.targetAddress, relayUrl)
             }.onSuccess { fresh ->
                 val updated = repo.upsertPayMeGateOrder(fresh)
                 _state.update { s ->
@@ -1462,10 +1485,11 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun cancelPayMeGateOrder(order: PayMeGateOrderRecord) {
         val apiKey = repo.getBackgroundPayMeGateApiKey()
+        val relayUrl = repo.getBackgroundPayMeGateRelayUrl()
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
             runCatching {
-                payMeGateApi.cancelOrder(apiKey, order.orderUUID)
+                payMeGateApi.cancelOrder(apiKey, order.orderUUID, relayUrl = relayUrl)
             }.onSuccess { cancelled ->
                 val merged = cancelled.copy(
                     orderUUID = cancelled.orderUUID.ifBlank { order.orderUUID },
@@ -1498,6 +1522,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
     fun saveSettings(newSettings: HotWalletSettings) {
         val btcTreasury = newSettings.btcTreasuryAddress.trim()
         val solTreasury = newSettings.solTreasuryAddress.trim()
+        val cleanRelay = newSettings.payMeGateRelayUrl.trim().trimEnd('/')
         if (btcTreasury.isNotEmpty() && !BitcoinAddress.isValidMainnetAddress(btcTreasury)) {
             _state.update { it.copy(errorMessage = "Invalid Bitcoin Mainnet treasury address") }
             return
@@ -1506,13 +1531,18 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             _state.update { it.copy(errorMessage = "Invalid Solana Mainnet treasury address") }
             return
         }
+        if (cleanRelay.isNotEmpty() && !cleanRelay.startsWith("https://")) {
+            _state.update { it.copy(errorMessage = "PayMeGate Relay URL must start with https://") }
+            return
+        }
         val cleaned = newSettings.copy(
             btcTreasuryAddress = btcTreasury,
             solTreasuryAddress = solTreasury,
             customBtcApiUrl = newSettings.customBtcApiUrl.trim(),
             customSolRpcUrl = newSettings.customSolRpcUrl.trim(),
             payMeGateCustomerEmail = newSettings.payMeGateCustomerEmail.trim(),
-            payMeGateApiKey = newSettings.payMeGateApiKey.trim()
+            payMeGateApiKey = newSettings.payMeGateApiKey.trim(),
+            payMeGateRelayUrl = cleanRelay
         )
         repo.saveSettings(cleaned)
         _state.update {
@@ -1524,7 +1554,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         }
         refreshPortfolio()
         PayMeGateBackgroundService.startOrSync(getApplication(), forceSync = true)
-        if (repo.getBackgroundPayMeGateApiKey().isNotEmpty()) {
+        if (repo.getBackgroundPayMeGateApiKey().isNotEmpty() || repo.getBackgroundPayMeGateRelayUrl().isNotEmpty()) {
             refreshPayMeGate()
         }
     }

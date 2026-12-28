@@ -26,23 +26,37 @@ class ColdPayMeGateLiveAndUiStateTest {
     }
 
     @Test
-    fun coldUiStateReadinessSupportsBuiltInAndLocalFallbackKeys() {
+    fun coldUiStateReadinessSupportsBuiltInRelayAndLocalFallbackKeys() {
         val defaultState = ColdWalletUiState()
-        val expectedBuiltIn = BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
-        assertEquals(expectedBuiltIn, defaultState.hasBuiltInPayMeGateKey)
+        val expectedBuiltIn = BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank() ||
+            BuildConfig.DEFAULT_PAYMEGATE_RELAY_URL.isNotBlank()
+        assertEquals(BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank(), defaultState.hasBuiltInPayMeGateKey)
         assertEquals(expectedBuiltIn, defaultState.isPayMeGateReady)
 
         val withLocalKey = defaultState.copy(
             payMeGatePrefs = ColdPayMeGatePrefs(apiKey = "pmg_live_test_cold_fallback")
         )
         assertTrue(withLocalKey.isPayMeGateReady)
+
+        val withRelay = defaultState.copy(
+            payMeGatePrefs = ColdPayMeGatePrefs(relayUrl = "https://aegis-paymegate-relay.example.workers.dev/")
+        )
+        assertTrue(withRelay.isPayMeGateReady)
+        if (!defaultState.hasBuiltInPayMeGateKey) {
+            assertTrue(withRelay.isUsingRelayMode)
+        }
     }
 
     @Test
-    fun coldApiRejectsBlankKeyAndInvalidAmount() = runBlocking {
+    fun coldApiRejectsBlankKeyInvalidRelayAndInvalidAmount() = runBlocking {
         val api = ColdPayMeGateApi()
         val blankErr = runCatching { api.listPaymentMethods("") }.exceptionOrNull()
         assertTrue(blankErr is IllegalArgumentException)
+
+        val badRelayErr = runCatching {
+            api.listPaymentMethods("", relayUrl = "http://insecure.example.com")
+        }.exceptionOrNull()
+        assertTrue(badRelayErr is IllegalArgumentException)
 
         val badAmtErr = runCatching {
             api.createOrder(

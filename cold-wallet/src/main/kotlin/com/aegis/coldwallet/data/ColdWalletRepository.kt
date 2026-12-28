@@ -26,13 +26,14 @@ data class TrustedColdAddress(
 @Serializable
 data class ColdPayMeGatePrefs(
     val apiKey: String = "",
-    val receiptEmail: String = ""
+    val receiptEmail: String = "",
+    val relayUrl: String = ""
 )
 
 /**
  * Strictly offline Cold Vault repository. Never touches any network API.
  * Supports multi-address BIP-84 Bitcoin, multi-account SLIP-0010 Solana,
- * offline Trusted Recipient Whitelist verification, and local PayMeGate API key storage.
+ * offline Trusted Recipient Whitelist verification, and local PayMeGate settings.
  */
 class ColdWalletRepository(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -58,7 +59,8 @@ class ColdWalletRepository(context: Context) {
     fun savePayMeGatePrefs(settings: ColdPayMeGatePrefs): ColdPayMeGatePrefs {
         val cleaned = ColdPayMeGatePrefs(
             apiKey = settings.apiKey.trim(),
-            receiptEmail = settings.receiptEmail.trim()
+            receiptEmail = settings.receiptEmail.trim(),
+            relayUrl = settings.relayUrl.trim().trimEnd('/')
         )
         prefs.edit().putString(KEY_PAYMEGATE_PREFS, json.encodeToString(cleaned)).apply()
         return cleaned

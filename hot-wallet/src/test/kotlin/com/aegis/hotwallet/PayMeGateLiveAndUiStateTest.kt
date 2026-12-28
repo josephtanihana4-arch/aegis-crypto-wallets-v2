@@ -30,26 +30,41 @@ class PayMeGateLiveAndUiStateTest {
     }
 
     @Test
-    fun uiStatePaymentReadinessReflectsBuiltInAndLocalFallbackKeys() {
+    fun uiStatePaymentReadinessReflectsBuiltInRelayAndLocalFallbackKeys() {
         val defaultState = HotWalletUiState()
-        val expectedFromBuildConfig = BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
-        assertEquals(expectedFromBuildConfig, defaultState.hasBuiltInPayMeGateKey)
+        val expectedFromBuildConfig = BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank() ||
+            BuildConfig.DEFAULT_PAYMEGATE_RELAY_URL.isNotBlank()
+        assertEquals(BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank(), defaultState.hasBuiltInPayMeGateKey)
         assertEquals(expectedFromBuildConfig, defaultState.isPaymentServiceReady)
 
-        // When a local merchant key is saved in Settings (for Public APK builds), readiness becomes true.
+        // Local merchant key fallback activates service on Public APK builds
         val withLocalKey = defaultState.copy(
             settings = HotWalletSettings(payMeGateApiKey = "pmg_live_test_local_fallback")
         )
         assertTrue(withLocalKey.isPaymentServiceReady)
+
+        // Stateless Cloudflare Worker relay URL activates service with ZERO API key on device
+        val withRelayUrl = defaultState.copy(
+            settings = HotWalletSettings(payMeGateRelayUrl = "https://aegis-paymegate-relay.example.workers.dev/")
+        )
+        assertTrue(withRelayUrl.isPaymentServiceReady)
+        if (!defaultState.hasBuiltInPayMeGateKey) {
+            assertTrue(withRelayUrl.isUsingRelayMode)
+        }
     }
 
     @Test
-    fun apiRejectsBlankKeyInvalidAmountAndInvalidCurrency() = runBlocking {
+    fun apiRejectsBlankKeyInvalidRelayInvalidAmountAndInvalidCurrency() = runBlocking {
         val api = PayMeGateApi()
         val blankKeyErr = runCatching {
             api.listPaymentMethods("")
         }.exceptionOrNull()
         assertTrue(blankKeyErr is IllegalArgumentException)
+
+        val badRelayErr = runCatching {
+            api.listPaymentMethods("", relayUrl = "http://insecure.example.com")
+        }.exceptionOrNull()
+        assertTrue(badRelayErr is IllegalArgumentException)
 
         val badAmountErr = runCatching {
             api.createOnRampOrder(

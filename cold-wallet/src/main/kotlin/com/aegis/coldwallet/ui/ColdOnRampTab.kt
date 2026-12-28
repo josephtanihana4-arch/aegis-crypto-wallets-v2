@@ -149,7 +149,8 @@ fun ColdOnRampTab(
             ) {
                 StatusPill(
                     text = when {
-                        !serviceReady -> "PUBLIC BUILD • KEY NEEDED"
+                        !serviceReady -> "PUBLIC BUILD • KEY OR RELAY NEEDED"
+                        state.payMeGateHealthy == true && state.isUsingRelayMode -> "RELAY LIVE"
                         state.payMeGateHealthy == true -> "PRIVATE LIVE"
                         state.payMeGateHealthy == false -> "RECONNECTING"
                         else -> "READY"
@@ -168,7 +169,7 @@ fun ColdOnRampTab(
             if (!serviceReady) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "This is the Public Open-Source APK (no secret key embedded for GitHub safety). Install the PrivateLive APK from your private repo for zero-setup access, or add your PayMeGate key locally in Settings.",
+                        text = "Public Open-Source APK (zero secrets embedded). Install the PrivateLive APK for zero-setup access, or enter your Cloudflare Worker Relay URL or PayMeGate key in Cold Vault Settings.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.WarningAmber
                     )

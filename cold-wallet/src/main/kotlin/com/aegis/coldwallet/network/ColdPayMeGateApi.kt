@@ -55,9 +55,10 @@ class ColdPayMeGateApi(
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun checkHealth(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun checkHealth(relayUrl: String = ""): Boolean = withContext(Dispatchers.IO) {
+        val targetBase = normalizeRelayOrDirectBase(relayUrl)
         val req = Request.Builder()
-            .url("$baseUrl/v1/health")
+            .url("$targetBase/v1/health")
             .header("Accept", "application/json")
             .get()
             .build()
@@ -66,10 +67,14 @@ class ColdPayMeGateApi(
         }
     }
 
-    suspend fun listPaymentMethods(apiKey: String, forceFetch: Boolean = false): List<ColdPayMeGateMethod> =
+    suspend fun listPaymentMethods(
+        apiKey: String,
+        forceFetch: Boolean = false,
+        relayUrl: String = ""
+    ): List<ColdPayMeGateMethod> =
         withContext(Dispatchers.IO) {
             val path = if (forceFetch) "/v1/payment-methods?forceFetch=true" else "/v1/payment-methods"
-            val data = executeRequest(apiKey, "GET", path, null)
+            val data = executeRequest(apiKey, "GET", path, null, relayUrl)
             val arr = data["paymentMethods"]?.jsonArray ?: return@withContext emptyList()
             arr.mapNotNull { el ->
                 val obj = el.jsonObject
@@ -85,9 +90,14 @@ class ColdPayMeGateApi(
             }
         }
 
-    suspend fun syncBtcAndSolWallets(apiKey: String, btcAddress: String?, solAddress: String?) =
+    suspend fun syncBtcAndSolWallets(
+        apiKey: String,
+        btcAddress: String?,
+        solAddress: String?,
+        relayUrl: String = ""
+    ) =
         withContext(Dispatchers.IO) {
-            val existingRaw = executeRequest(apiKey, "GET", "/v1/wallet", null)
+            val existingRaw = executeRequest(apiKey, "GET", "/v1/wallet", null, relayUrl)
             val existingCrypto = existingRaw["cryptoWallets"]?.jsonObject
             val cryptoWalletsJson = buildJsonObject {
                 existingCrypto?.forEach { (k, v) ->
@@ -101,7 +111,7 @@ class ColdPayMeGateApi(
                 put("includeCrypto", true)
                 put("cryptoWallets", cryptoWalletsJson)
             }.toString()
-            executeRequest(apiKey, "PUT", "/v1/wallet", body)
+            executeRequest(apiKey, "PUT", "/v1/wallet", body, relayUrl)
         }
 
     suspend fun createOrder(
@@ -112,7 +122,8 @@ class ColdPayMeGateApi(
         customerEmail: String,
         targetAsset: String,
         targetAddress: String,
-        description: String
+        description: String,
+        relayUrl: String = ""
     ): ColdPayMeGateOrder = withContext(Dispatchers.IO) {
         val cleanAmount = amountDecimal.trim()
         require(Regex("^[0-9]{1,18}(\\.[0-9]{1,2})?$").matches(cleanAmount) && (cleanAmount.toDoubleOrNull() ?: 0.0) > 0.0) {
@@ -138,22 +149,23 @@ class ColdPayMeGateApi(
             })
         }.toString()
 
-        val data = executeRequest(apiKey, "POST", "/v1/orders", body)
+        val data = executeRequest(apiKey, "POST", "/v1/orders", body, relayUrl)
         parseOrder(data)
     }
 
-    suspend fun getOrder(apiKey: String, orderUUID: String): ColdPayMeGateOrder = withContext(Dispatchers.IO) {
-        val data = executeRequest(apiKey, "GET", "/v1/orders/${orderUUID.trim()}", null)
+    suspend fun getOrder(apiKey: String, orderUUID: String, relayUrl: String = ""): ColdPayMeGateOrder = withContext(Dispatchers.IO) {
+        val data = executeRequest(apiKey, "GET", "/v1/orders/${orderUUID.trim()}", null, relayUrl)
         parseOrder(data)
     }
 
     suspend fun cancelOrder(
         apiKey: String,
         orderUUID: String,
-        reason: String = "Cancelled in Aegis Cold Vault"
+        reason: String = "Cancelled in Aegis Cold Vault",
+        relayUrl: String = ""
     ): ColdPayMeGateOrder = withContext(Dispatchers.IO) {
         val body = buildJsonObject { put("reason", reason) }.toString()
-        val data = executeRequest(apiKey, "POST", "/v1/orders/${orderUUID.trim()}/cancel", body)
+        val data = executeRequest(apiKey, "POST", "/v1/orders/${orderUUID.trim()}/cancel", body, relayUrl)
         val orderObj = (data["order"] as? JsonObject) ?: data
         parseOrder(orderObj)
     }
@@ -178,16 +190,45 @@ class ColdPayMeGateApi(
         )
     }
 
-    private fun executeRequest(apiKey: String, method: String, path: String, jsonBody: String?): JsonObject {
-        val cleanKey = apiKey.trim()
-        require(cleanKey.isNotEmpty()) {
-            "Private PayMeGate API key is not configured in this build."
+    private fun normalizeRelayOrDirectBase(relayUrl: String): String {
+        val cleanRelay = relayUrl.trim().trimEnd('/')
+        if (cleanRelay.isEmpty()) return baseUrl
+        require(
+            cleanRelay.startsWith("https://") ||
+                cleanRelay.startsWith("http://127.0.0.1") ||
+                cleanRelay.startsWith("http://localhost")
+        ) {
+            "PayMeGate Relay URL must start with https://"
         }
+        return cleanRelay
+    }
+
+    private fun executeRequest(
+        apiKey: String,
+        method: String,
+        path: String,
+        jsonBody: String?,
+        relayUrl: String = ""
+    ): JsonObject {
+        val cleanKey = apiKey.trim()
+        val cleanRelay = relayUrl.trim().trimEnd('/')
+        val useDirectKey = cleanKey.isNotEmpty()
+        val targetBase = if (useDirectKey) {
+            baseUrl
+        } else {
+            require(cleanRelay.isNotEmpty()) {
+                "PayMeGate API key or Relay URL is not configured in this build."
+            }
+            normalizeRelayOrDirectBase(cleanRelay)
+        }
+
         val builder = Request.Builder()
-            .url("$baseUrl$path")
-            .header("X-API-Key", cleanKey)
+            .url("$targetBase$path")
             .header("Accept", "application/json")
-            .header("User-Agent", "AegisColdVault/1.8.1")
+            .header("User-Agent", "AegisColdVault/1.9.0")
+        if (useDirectKey) {
+            builder.header("X-API-Key", cleanKey)
+        }
 
         when (method) {
             "GET" -> builder.get()

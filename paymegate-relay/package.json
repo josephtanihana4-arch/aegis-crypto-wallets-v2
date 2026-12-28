@@ -1,0 +1,13 @@
+{
+  "name": "aegis-paymegate-relay",
+  "version": "1.9.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-DB stateless Cloudflare Worker relay for Aegis Crypto Wallets PayMeGate On-Ramp & Off-Ramp (blocks PUT /v1/wallet).",
+  "scripts": {
+    "test": "node --test test/worker.test.mjs",
+    "dev": "npx wrangler dev",
+    "secret": "npx wrangler secret put PAYMEGATE_API_KEY",
+    "deploy": "npx wrangler deploy"
+  }
+}
