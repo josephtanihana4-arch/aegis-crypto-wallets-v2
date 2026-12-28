@@ -304,19 +304,6 @@ fun PayMeGateWebCheckoutOverlay(
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 isLoading = false
                                 if (!url.isNullOrBlank()) currentUrl = url
-                                // Ensure MoonPay / ChangeNOW / PayMeGate cards are always vertically scrollable on sideways tablets & when keyboard is open
-                                view?.evaluateJavascript(
-                                    """
-                                    (function(){
-                                      if(document.getElementById('aegis-scroll-fix')) return;
-                                      var s = document.createElement('style');
-                                      s.id = 'aegis-scroll-fix';
-                                      s.textContent = 'html,body,#root,#__next{overflow-y:auto!important;height:auto!important;min-height:100%!important;-webkit-overflow-scrolling:touch!important;}';
-                                      (document.head||document.documentElement).appendChild(s);
-                                    })();
-                                    """.trimIndent(),
-                                    null
-                                )
                             }
 
                             override fun shouldOverrideUrlLoading(
