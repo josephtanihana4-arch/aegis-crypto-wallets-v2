@@ -321,6 +321,50 @@ fun BuyOnRampTab(
                 }
             }
 
+            // Live PayBox x MoonPay On-Ramp (Buy) + Off-Ramp (Sell) side-by-side with official MoonPay logo
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        onOpenInAppCheckout(
+                            "PayBox • MoonPay On-Ramp (Buy)",
+                            "Live MoonPay Fiat-to-Crypto On-Ramp (BTC / SOL)",
+                            com.aegis.hotwallet.BuildConfig.MOONPAY_ONRAMP_URL,
+                            null,
+                            null
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Image(
+                        painter = painterResource(id = UiSharedR.drawable.ic_provider_moonpay),
+                        contentDescription = "MoonPay",
+                        modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("MoonPay Buy", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedButton(
+                    onClick = {
+                        onOpenInAppCheckout(
+                            "PayBox • MoonPay Off-Ramp (Sell)",
+                            "Live MoonPay Crypto-to-Fiat Off-Ramp (BTC / SOL)",
+                            com.aegis.hotwallet.BuildConfig.MOONPAY_OFFRAMP_URL,
+                            null,
+                            null
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Image(
+                        painter = painterResource(id = UiSharedR.drawable.ic_provider_moonpay),
+                        contentDescription = "MoonPay",
+                        modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("MoonPay Sell", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+
             // Missing BTC or SOL Payout Wallet Alert on PayMeGate
             if (serviceReady && state.payMeGateWallet != null && (!btcConfigured || !solConfigured)) {
                 Row(

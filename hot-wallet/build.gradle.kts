@@ -13,8 +13,8 @@ android {
         applicationId = "com.aegis.hotwallet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 26
-        versionName = "1.21.0"
+        versionCode = 27
+        versionName = "1.22.0"
 
         val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
             .replace("\\", "\\\\")
@@ -38,6 +38,8 @@ android {
         )
         buildConfigField("String", "CHANGENOW_ONRAMP_URL", "\"https://changenow.io/buy/bitcoin\"")
         buildConfigField("String", "CHANGENOW_OFFRAMP_URL", "\"https://changenow.io/sell/bitcoin\"")
+        buildConfigField("String", "MOONPAY_ONRAMP_URL", "\"https://buy.moonpay.com/v2/buy\"")
+        buildConfigField("String", "MOONPAY_OFFRAMP_URL", "\"https://sell.moonpay.com/v2/sell\"")
     }
 
     signingConfigs {

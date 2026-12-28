@@ -235,6 +235,20 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun openMoonPayTerminal(isOffRamp: Boolean = false) {
+        _state.update { s ->
+            s.copy(
+                activeWebCheckout = ColdWebCheckoutState(
+                    title = if (isOffRamp) "PayBox • MoonPay Off-Ramp (Sell)" else "PayBox • MoonPay On-Ramp (Buy)",
+                    subtitle = if (isOffRamp) "Live MoonPay Crypto-to-Fiat Off-Ramp (BTC / SOL)" else "Live MoonPay Fiat-to-Crypto On-Ramp (BTC / SOL)",
+                    url = if (isOffRamp) com.aegis.coldwallet.BuildConfig.MOONPAY_OFFRAMP_URL else com.aegis.coldwallet.BuildConfig.MOONPAY_ONRAMP_URL,
+                    modeBadge = if (isOffRamp) "MOONPAY SELL" else "MOONPAY BUY",
+                    order = null
+                )
+            )
+        }
+    }
+
     fun closeColdWebCheckout() {
         _state.update { it.copy(activeWebCheckout = null) }
     }

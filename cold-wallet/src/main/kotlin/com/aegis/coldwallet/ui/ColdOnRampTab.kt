@@ -92,6 +92,7 @@ fun ColdOnRampTab(
         email: String
     ) -> Unit,
     onOpenChangeNowTerminal: (Boolean) -> Unit = {},
+    onOpenMoonPayTerminal: (Boolean) -> Unit = {},
     onOpenSettings: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
@@ -442,6 +443,50 @@ fun ColdOnRampTab(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("ChangeNOW Sell", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+
+    // Live PayBox x MoonPay On-Ramp (Buy) & Off-Ramp (Sell) Terminal
+    SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(id = UiSharedR.drawable.ic_provider_moonpay),
+                    contentDescription = "MoonPay",
+                    modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
+                )
+                Text(
+                    text = "PayBox • MoonPay Plugin",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = AegisColors.SolanaPurple,
+                    modifier = Modifier.weight(1f)
+                )
+                StatusPill("MOONPAY LIVE", AegisColors.SolanaPurple)
+            }
+            Text(
+                text = "Live MoonPay On-Ramp (Buy) & Off-Ramp (Sell) for Bitcoin (BTC) & Solana (SOL) directly in-app (zero simulation).",
+                style = MaterialTheme.typography.bodySmall,
+                color = AegisColors.TextSecondary
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onOpenMoonPayTerminal(false) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("MoonPay Buy", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedButton(
+                    onClick = { onOpenMoonPayTerminal(true) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("MoonPay Sell", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

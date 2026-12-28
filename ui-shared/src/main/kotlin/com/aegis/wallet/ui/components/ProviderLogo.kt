@@ -34,6 +34,7 @@ fun payMeGateMethodLogoRes(key: String): Int = when (key.lowercase()) {
     "sardine" -> R.drawable.ic_pmg_sardine
     "interac" -> R.drawable.ic_pmg_interac
     "changenow" -> R.drawable.ic_provider_changenow
+    "moonpay" -> R.drawable.ic_provider_moonpay
     "blockchain" -> R.drawable.ic_provider_blockchain
     else -> R.drawable.ic_provider_paymegate
 }

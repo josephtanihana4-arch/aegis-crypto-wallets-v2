@@ -255,6 +255,7 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                             )
                         },
                         onOpenChangeNowTerminal = { isOffRamp -> viewModel.openChangeNowTerminal(isOffRamp) },
+                        onOpenMoonPayTerminal = { isOffRamp -> viewModel.openMoonPayTerminal(isOffRamp) },
                         onOpenSettings = { activeTab = ColdTab.SECURITY },
                         onCopy = { label, text -> copyColdAddress(context, label, text) }
                     )
