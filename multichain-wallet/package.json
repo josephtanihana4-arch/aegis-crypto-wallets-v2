@@ -9,6 +9,7 @@
   "keywords": [],
   "type": "commonjs",
   "dependencies": {
+    "blockhash-core": "^0.1.0",
     "multichain-crypto-wallet": "^0.2.10"
   }
 }

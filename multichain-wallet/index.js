@@ -1,8 +1,9 @@
 const multichainWallet = require('multichain-crypto-wallet');
+const blockhash = require('blockhash-core');
 
 /**
- * Real multi-chain Receive & Send module powered by `multichain-crypto-wallet` (zero simulation).
- * Supports Bitcoin (bitcoin), Solana (solana), Ethereum (ethereum), and EVM networks.
+ * Real multi-chain Receive, Send & Blockhash module powered by
+ * `multichain-crypto-wallet` + `blockhash-core` + live Blockchain.com Explorer API (zero simulation).
  */
 
 function createReceiveWallet(network = 'bitcoin') {
@@ -28,9 +29,32 @@ async function sendCrypto({ recipientAddress, amount, network = 'solana', privat
   });
 }
 
+async function getLatestMainnetBlockhashes() {
+  const [btcRes, solRes] = await Promise.all([
+    fetch('https://api.blockchain.info/explorer-gateway-kt/btc/blocks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ network: 'BTC', limit: 1 }),
+    }).then((r) => r.json()),
+    fetch('https://api.blockchain.info/explorer-gateway-kt/sol/blocks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ network: 'SOL', limit: 1 }),
+    }).then((r) => r.json()),
+  ]);
+  return {
+    btcHeight: btcRes.currentHeight,
+    btcBlockhash: btcRes.blocks?.[0]?.hash || null,
+    solSlot: solRes.currentBlockId,
+    solBlockhash: solRes.blocks?.[0]?.hash || null,
+  };
+}
+
 module.exports = {
   createReceiveWallet,
   restoreReceiveWallet,
   getLiveBalance,
   sendCrypto,
+  getLatestMainnetBlockhashes,
+  blockhash,
 };
