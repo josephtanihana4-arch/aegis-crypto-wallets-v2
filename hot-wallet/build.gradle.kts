@@ -13,24 +13,13 @@ android {
         applicationId = "com.aegis.hotwallet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.6.0"
+        versionCode = 9
+        versionName = "1.6.1"
 
         val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
-        val paymentServiceUrl = (System.getenv("PAYMENT_SERVICE_URL") ?: "")
-            .trim()
-            .trimEnd('/')
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-        val paymentServiceToken = (System.getenv("PAYMENT_SERVICE_TOKEN") ?: "")
-            .trim()
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
         buildConfigField("String", "DEFAULT_PAYMEGATE_API_KEY", "\"$defaultPmgKey\"")
-        buildConfigField("String", "PAYMENT_SERVICE_URL", "\"$paymentServiceUrl\"")
-        buildConfigField("String", "PAYMENT_SERVICE_TOKEN", "\"$paymentServiceToken\"")
     }
 
     signingConfigs {
@@ -47,7 +36,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = signingConfigs.getByName("release")
         }
         debug {

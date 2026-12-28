@@ -35,9 +35,6 @@ data class HotWalletSettings(
     val solTreasuryAddress: String = "",
     val customBtcApiUrl: String = "",
     val customSolRpcUrl: String = "",
-    val paymentServiceUrl: String = "",
-    val paymentServiceToken: String = "",
-    val payMeGateApiKey: String = "",
     val payMeGateCustomerEmail: String = ""
 )
 
@@ -74,7 +71,6 @@ data class PublicAccountCache(
 class HotWalletRepository(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val prefs = context.getSharedPreferences("aegis_hot_wallet_prefs", Context.MODE_PRIVATE)
-    val paymentSqlDb = PaymentSqlDatabase(context.applicationContext)
     private val vaultStore = AndroidVaultStore(
         context = context,
         vaultFileName = "aegis_hot_vault.enc",
@@ -93,29 +89,16 @@ class HotWalletRepository(context: Context) {
         return runCatching { json.decodeFromString<AirGapProtocol.WatchOnlyPairingPayload>(raw) }.getOrNull()
     }
 
+    fun getBackgroundPayMeGateApiKey(): String =
+        com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.trim()
+
     fun getSettings(): HotWalletSettings {
         val raw = prefs.getString(KEY_SETTINGS, null)
-        val parsed = if (raw != null) {
+        return if (raw != null) {
             runCatching { json.decodeFromString<HotWalletSettings>(raw) }.getOrDefault(HotWalletSettings())
         } else {
             HotWalletSettings()
         }
-        val effectiveServiceUrl = parsed.paymentServiceUrl.ifBlank { com.aegis.hotwallet.BuildConfig.PAYMENT_SERVICE_URL }
-        val effectiveServiceToken = parsed.paymentServiceToken.ifBlank { com.aegis.hotwallet.BuildConfig.PAYMENT_SERVICE_TOKEN }
-        val effectiveKey = com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.ifBlank { parsed.payMeGateApiKey }
-        return parsed.copy(
-            paymentServiceUrl = effectiveServiceUrl,
-            paymentServiceToken = effectiveServiceToken,
-            payMeGateApiKey = effectiveKey
-        )
-    }
-
-    fun resolvePaymentAuth(settings: HotWalletSettings = getSettings()): com.aegis.hotwallet.network.PayMeGateTransportConfig {
-        return com.aegis.hotwallet.network.PayMeGateTransportConfig(
-            serviceBaseUrl = settings.paymentServiceUrl,
-            serviceToken = settings.paymentServiceToken,
-            apiKey = settings.payMeGateApiKey
-        )
     }
 
     fun saveSettings(settings: HotWalletSettings) {
@@ -123,23 +106,18 @@ class HotWalletRepository(context: Context) {
     }
 
     fun getPayMeGateOrders(): List<com.aegis.hotwallet.network.PayMeGateOrderRecord> {
-        val sqlOrders = paymentSqlDb.listOrders(40)
-        if (sqlOrders.isNotEmpty()) return sqlOrders
         val raw = prefs.getString(KEY_PAYMEGATE_ORDERS, null) ?: return emptyList()
-        val legacy = runCatching {
+        return runCatching {
             json.decodeFromString<List<com.aegis.hotwallet.network.PayMeGateOrderRecord>>(raw)
         }.getOrDefault(emptyList())
-        legacy.forEach { paymentSqlDb.upsertOrder(it) }
-        return legacy
     }
 
-    fun upsertPayMeGateOrder(
-        order: com.aegis.hotwallet.network.PayMeGateOrderRecord,
-        explicitFlowType: String? = null
-    ): List<com.aegis.hotwallet.network.PayMeGateOrderRecord> {
-        val updated = paymentSqlDb.upsertOrder(order, explicitFlowType)
-        prefs.edit().putString(KEY_PAYMEGATE_ORDERS, json.encodeToString(updated.take(30))).apply()
-        return updated
+    fun upsertPayMeGateOrder(order: com.aegis.hotwallet.network.PayMeGateOrderRecord): List<com.aegis.hotwallet.network.PayMeGateOrderRecord> {
+        val list = getPayMeGateOrders().filterNot { it.orderUUID == order.orderUUID }.toMutableList()
+        list.add(0, order)
+        val trimmed = list.take(30)
+        prefs.edit().putString(KEY_PAYMEGATE_ORDERS, json.encodeToString(trimmed)).apply()
+        return trimmed
     }
 
     // ---- Saved BTC & SOL Address Book ----

@@ -130,7 +130,7 @@ fun BuyOnRampTab(
                         color = AegisColors.TextPrimary
                     )
                     Text(
-                        text = "Background PayMeGate Payment Service + SQL Persistence • Live WebView Checkout",
+                        text = "Direct Background PayMeGate On-Ramp, Off-Ramp & Hosted BTC/SOL Pages",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.TextSecondary
                     )
@@ -150,7 +150,7 @@ fun BuyOnRampTab(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusPill(
                     text = when {
-                        !serviceReady -> "CONNECT SQL SERVICE"
+                        !serviceReady -> "PUBLIC BUILD"
                         state.payMeGateHealthy == true -> "BG SERVICE LIVE"
                         state.payMeGateHealthy == false -> "RECONNECTING"
                         else -> "SYNCING..."
@@ -163,25 +163,18 @@ fun BuyOnRampTab(
                     }
                 )
                 val totalLiveCount = state.payMeGateMethods.size.takeIf { it > 0 } ?: PAYMEGATE_20_LIVE_METHODS.size
-                StatusPill("$totalLiveCount METHODS", AegisColors.BitcoinOrange)
-                val sql = state.paymentSqlSummary
-                StatusPill("SQL: ${sql.onRampOrdersCount}B / ${sql.offRampOrdersCount}S", AegisColors.SolanaMint)
+                StatusPill("$totalLiveCount PAYMEGATE METHODS", AegisColors.BitcoinOrange)
+                if (serviceReady) {
+                    StatusPill("${fiatMethods.size} FIAT + CRYPTO", AegisColors.SolanaMint)
+                }
             }
 
             if (!serviceReady) {
                 Text(
-                    text = "This public build does not embed private keys. Connect your SQL Cloud Payment Service URL in Vault → Settings (or install your direct live build) to run PayMeGate automatically in the background.",
+                    text = "PayMeGate runs automatically in the background (no user API key entry). This open-source public build omits private credentials; install your live background APK build to activate live orders.",
                     style = MaterialTheme.typography.bodySmall,
                     color = AegisColors.WarningAmber
                 )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onOpenSettings, modifier = Modifier.weight(1.1f)) {
-                        Text("SQL Service Settings", style = MaterialTheme.typography.labelSmall)
-                    }
-                    OutlinedButton(onClick = onScanColdOnRampQr, modifier = Modifier.weight(1f)) {
-                        Text("Scan Cold Ramp QR", style = MaterialTheme.typography.labelSmall)
-                    }
-                }
             }
 
             // Air-Gapped Cold Vault Destination / Source Banner
@@ -337,9 +330,8 @@ fun BuyOnRampTab(
             if (!serviceReady) {
                 SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Connect SQL Cloud Payment Service", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
-                        Text("PayMeGate runs automatically in the background without asking users for an API key. Point Vault → Settings to your deployed SQL Cloud Payment Service URL (Render, Railway, Fly.io, or Docker + Postgres).", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
-                        Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open Vault → Settings") }
+                        Text("PayMeGate Background Service (Public Build)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
+                        Text("PayMeGate runs automatically in the background with no user API key entry. Install your live background APK build to load live Fiat On-Ramp & Crypto Checkout.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
                     }
                 }
             } else {
@@ -372,9 +364,8 @@ fun BuyOnRampTab(
             if (!serviceReady) {
                 SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Connect SQL Cloud Payment Service", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
-                        Text("Configure your SQL Cloud Payment Service URL in Vault → Settings to create & manage live Hosted BTC & SOL Payment Pages in the background.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
-                        Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open Vault → Settings") }
+                        Text("PayMeGate Background Service (Public Build)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
+                        Text("PayMeGate runs automatically in the background with no user API key entry. Install your live background APK build to create & manage live Hosted BTC & SOL Payment Pages.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
                     }
                 }
             } else {
@@ -1233,7 +1224,7 @@ private fun OffRampSellSection(
                         color = AegisColors.BitcoinOrange
                     )
                     Text(
-                        text = "All ${displayMethods.size} live providers run automatically via the Background Payment Service + SQL database (zero simulation, no user API key required). Tap any method to launch the live PayMeGate WebView.",
+                        text = "All ${displayMethods.size} live providers run directly in the app's PayMeGate background service (zero simulation, no user API key required). Tap any method to launch the live PayMeGate WebView.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.TextSecondary
                     )
@@ -1269,10 +1260,6 @@ private fun OffRampSellSection(
                     )
                 ) {
                     Text("Open PayMeGate All-${displayMethods.size} Checkout WebView", fontWeight = FontWeight.Bold)
-                }
-            } else {
-                OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-                    Text("Connect SQL Payment Service in Vault → Settings")
                 }
             }
         }

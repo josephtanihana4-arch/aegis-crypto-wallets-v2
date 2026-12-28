@@ -2175,8 +2175,6 @@ private fun VaultSettingsTab(
     var solTreasury by remember(state.settings) { mutableStateOf(state.settings.solTreasuryAddress) }
     var customBtcUrl by remember(state.settings) { mutableStateOf(state.settings.customBtcApiUrl) }
     var customSolUrl by remember(state.settings) { mutableStateOf(state.settings.customSolRpcUrl) }
-    var paymentServiceUrl by remember(state.settings) { mutableStateOf(state.settings.paymentServiceUrl) }
-    var paymentServiceToken by remember(state.settings) { mutableStateOf(state.settings.paymentServiceToken) }
     var payMeGateEmail by remember(state.settings) { mutableStateOf(state.settings.payMeGateCustomerEmail) }
     var revealPin by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
@@ -2224,31 +2222,16 @@ private fun VaultSettingsTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Background Payment Service (SQL)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaPurple)
+                Text("PayMeGate Background Service", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaPurple)
                 StatusPill(
-                    text = if (state.isPaymentServiceReady) state.paymentServiceMode else "CONNECT SQL",
+                    text = if (state.isPaymentServiceReady) "LIVE IN BACKGROUND" else "PUBLIC BUILD",
                     color = if (state.isPaymentServiceReady) AegisColors.SuccessGreen else AegisColors.WarningAmber
                 )
             }
             Text(
-                text = "PayMeGate On-Ramp & Off-Ramp run automatically in the background (zero Google Cloud, zero user API key required). On-device SQLite SQL stores ${state.paymentSqlSummary.methodsCount} methods, ${state.paymentSqlSummary.onRampOrdersCount} On-Ramp orders, and ${state.paymentSqlSummary.offRampOrdersCount} Off-Ramp orders.",
+                text = "PayMeGate On-Ramp & Off-Ramp run directly in the background inside the app — zero Cloud SQL, zero external backend, and no API key required from users.",
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
-            )
-            OutlinedTextField(
-                value = paymentServiceUrl,
-                onValueChange = { paymentServiceUrl = it },
-                label = { Text("SQL Cloud Payment Service URL (Render/Railway/Fly/VPS)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = paymentServiceToken,
-                onValueChange = { paymentServiceToken = it },
-                label = { Text("Optional Service Access Token (if configured on server)") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
                 value = payMeGateEmail,
@@ -2266,15 +2249,13 @@ private fun VaultSettingsTab(
                             solTreasuryAddress = solTreasury,
                             customBtcApiUrl = customBtcUrl,
                             customSolRpcUrl = customSolUrl,
-                            paymentServiceUrl = paymentServiceUrl,
-                            paymentServiceToken = paymentServiceToken,
                             payMeGateCustomerEmail = payMeGateEmail
                         )
                     )
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = AegisColors.SolanaPurple, contentColor = Color.White)
-            ) { Text("Save Payment Service Settings") }
+            ) { Text("Save Receipt Email") }
         }
     }
 
@@ -2324,8 +2305,6 @@ private fun VaultSettingsTab(
                             solTreasuryAddress = solTreasury,
                             customBtcApiUrl = customBtcUrl,
                             customSolRpcUrl = customSolUrl,
-                            paymentServiceUrl = paymentServiceUrl,
-                            paymentServiceToken = paymentServiceToken,
                             payMeGateCustomerEmail = payMeGateEmail
                         )
                     )

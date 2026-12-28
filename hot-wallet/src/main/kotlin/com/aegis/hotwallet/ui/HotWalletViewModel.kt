@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.aegis.hotwallet.data.ActiveWalletMode
 import com.aegis.hotwallet.data.HotWalletRepository
 import com.aegis.hotwallet.data.HotWalletSettings
-import com.aegis.hotwallet.data.PaymentSqlSummary
 import com.aegis.hotwallet.data.PublicAccountCache
 import com.aegis.hotwallet.data.SavedAddress
 import com.aegis.hotwallet.service.PayMeGateBackgroundService
@@ -120,8 +119,6 @@ data class HotWalletUiState(
     // Live PayMeGate API, Fiat On-Ramp, Off-Ramp Sell & Hosted BTC/SOL Payment Pages
     val isLoadingPayMeGate: Boolean = false,
     val backgroundServiceRunning: Boolean = false,
-    val paymentServiceMode: String = "UNCONFIGURED",
-    val paymentSqlSummary: PaymentSqlSummary = PaymentSqlSummary(),
     val payMeGateHealthy: Boolean? = null,
     val payMeGateWallet: PayMeGateWalletConfig? = null,
     val payMeGateMethods: List<PayMeGatePaymentMethod> = emptyList(),
@@ -222,7 +219,7 @@ data class HotWalletUiState(
     val fiatOnRampMethods: List<PayMeGatePaymentMethod> get() = payMeGateMethods.filterNot { it.isCrypto }
     val hasCryptoMethod: Boolean get() = payMeGateMethods.any { it.isCrypto }
     val isPaymentServiceReady: Boolean
-        get() = settings.paymentServiceUrl.isNotBlank() || settings.payMeGateApiKey.isNotBlank()
+        get() = com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
 
     val effectiveOnRampBtcAddress: String
         get() = incomingColdOnRamp?.request?.btcAddress?.takeIf { it.isNotBlank() } ?: activeBtcReceiveAddress
@@ -269,8 +266,6 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                 _state.update { s ->
                     s.copy(
                         backgroundServiceRunning = snap.running,
-                        paymentServiceMode = snap.transportMode,
-                        paymentSqlSummary = snap.sqlSummary,
                         payMeGateHealthy = snap.healthy ?: s.payMeGateHealthy,
                         payMeGateMethods = snap.methods.ifEmpty { s.payMeGateMethods },
                         payMeGateWallet = snap.wallet ?: s.payMeGateWallet,
@@ -288,10 +283,6 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         val settings = repo.getSettings()
         val saved = repo.getSavedAddresses()
         val pmgOrders = repo.getPayMeGateOrders()
-        val sqlMethods = repo.paymentSqlDb.listPaymentMethods()
-        val sqlPages = repo.paymentSqlDb.listHostedPages()
-        val sqlSummary = repo.paymentSqlDb.getSummary()
-        val auth = repo.resolvePaymentAuth(settings)
         val mode = when {
             hotPub != null -> ActiveWalletMode.HOT_SIGNER
             cold != null -> ActiveWalletMode.COLD_WATCH_ONLY
@@ -305,10 +296,6 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                 activeMode = mode,
                 settings = settings,
                 savedAddresses = saved,
-                paymentServiceMode = auth.modeLabel,
-                paymentSqlSummary = sqlSummary,
-                payMeGateMethods = sqlMethods,
-                payMeGatePages = sqlPages,
                 payMeGateOrders = pmgOrders
             )
         }
@@ -316,7 +303,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             refreshPortfolio()
         }
         PayMeGateBackgroundService.startOrSync(getApplication(), forceSync = false)
-        if (auth.isReady) {
+        if (repo.getBackgroundPayMeGateApiKey().isNotEmpty()) {
             refreshPayMeGate()
         }
     }
@@ -1136,21 +1123,13 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun importPayMeGateApiKeyFromQr(rawText: String) {
-        val cleaned = rawText.trim().removePrefix("AEGIS-PMGKEY:").trim()
-        if (cleaned.length < 12) {
-            _state.update { it.copy(errorMessage = "Scanned PayMeGate API key is too short or invalid") }
-            return
-        }
-        val updated = _state.value.settings.copy(payMeGateApiKey = cleaned)
-        repo.saveSettings(updated)
+        // User-facing API key import intentionally disabled: PayMeGate runs automatically in the background.
         _state.update {
             it.copy(
-                settings = updated,
                 errorMessage = null,
-                statusBanner = "Imported PayMeGate API Key securely onto this device! Connecting to PayMeGate..."
+                statusBanner = "PayMeGate runs automatically in the background — no API key setup needed."
             )
         }
-        refreshPayMeGate(true)
     }
 
     fun openInAppCheckout(
@@ -1183,59 +1162,41 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refreshPayMeGate(forceFetchMethods: Boolean = false) {
-        val auth = repo.resolvePaymentAuth(_state.value.settings)
-        if (!auth.isReady) {
+        val apiKey = repo.getBackgroundPayMeGateApiKey()
+        if (apiKey.isEmpty()) {
             _state.update {
                 it.copy(
                     payMeGateHealthy = null,
-                    paymentServiceMode = auth.modeLabel,
                     payMeGateWallet = null,
-                    payMeGateMethods = repo.paymentSqlDb.listPaymentMethods(),
-                    payMeGatePages = repo.paymentSqlDb.listHostedPages(),
-                    paymentSqlSummary = repo.paymentSqlDb.getSummary()
+                    payMeGateMethods = emptyList(),
+                    payMeGatePages = emptyList()
                 )
             }
             return
         }
         PayMeGateBackgroundService.startOrSync(getApplication(), forceSync = forceFetchMethods)
         viewModelScope.launch {
-            _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null, paymentServiceMode = auth.modeLabel) }
-            val healthJob = async { runCatching { payMeGateApi.checkHealth(auth) }.getOrDefault(false) }
-            val walletJob = async { runCatching { payMeGateApi.getWalletConfig(auth) } }
-            val methodsJob = async { runCatching { payMeGateApi.listPaymentMethods(auth, forceFetchMethods) } }
-            val pagesJob = async { runCatching { payMeGateApi.listProductPages(auth) } }
+            _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
+            val healthJob = async { runCatching { payMeGateApi.checkHealth() }.getOrDefault(false) }
+            val walletJob = async { runCatching { payMeGateApi.getWalletConfig(apiKey) } }
+            val methodsJob = async { runCatching { payMeGateApi.listPaymentMethods(apiKey, forceFetchMethods) } }
+            val pagesJob = async { runCatching { payMeGateApi.listProductPages(apiKey) } }
 
             val healthy = healthJob.await()
             val walletRes = walletJob.await()
             val methodsRes = methodsJob.await()
             val pagesRes = pagesJob.await()
-            val liveMethods = methodsRes.getOrNull()
-            if (!liveMethods.isNullOrEmpty()) {
-                repo.paymentSqlDb.replacePaymentMethods(liveMethods)
-            }
-            val livePages = pagesRes.getOrNull()
-            if (livePages != null) {
-                repo.paymentSqlDb.replaceHostedPages(livePages)
-            }
             val err = walletRes.exceptionOrNull()?.message
                 ?: methodsRes.exceptionOrNull()?.message
                 ?: pagesRes.exceptionOrNull()?.message
-            repo.paymentSqlDb.recordSync(
-                healthOk = healthy,
-                methodsCount = liveMethods?.size ?: 0,
-                ordersRefreshed = 0,
-                mode = auth.modeLabel,
-                error = err.orEmpty()
-            )
 
             _state.update { s ->
                 s.copy(
                     isLoadingPayMeGate = false,
                     payMeGateHealthy = healthy,
                     payMeGateWallet = walletRes.getOrNull() ?: s.payMeGateWallet,
-                    payMeGateMethods = liveMethods ?: s.payMeGateMethods,
-                    payMeGatePages = livePages ?: s.payMeGatePages,
-                    paymentSqlSummary = repo.paymentSqlDb.getSummary(),
+                    payMeGateMethods = methodsRes.getOrNull() ?: s.payMeGateMethods,
+                    payMeGatePages = pagesRes.getOrNull() ?: s.payMeGatePages,
                     errorMessage = err
                 )
             }
@@ -1244,7 +1205,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun syncMyAddressesToPayMeGate() {
         val s = _state.value
-        val auth = repo.resolvePaymentAuth(s.settings)
+        val apiKey = repo.getBackgroundPayMeGateApiKey()
         val btcAddr = s.effectiveOnRampBtcAddress.takeIf { it.isNotBlank() }
         val solAddr = s.effectiveOnRampSolAddress.takeIf { it.isNotBlank() }
         if (btcAddr == null && solAddr == null) return
@@ -1252,7 +1213,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
             runCatching {
-                payMeGateApi.syncBtcAndSolWallets(auth, btcAddr, solAddr)
+                payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr)
             }.onSuccess { updated ->
                 val targetLabel = if (s.isColdVaultOnRampTarget) "Cold Vault (${s.effectiveOnRampVaultLabel})" else "Aegis Hot Wallet"
                 _state.update {
@@ -1286,24 +1247,19 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         flowType: String = "ONRAMP"
     ) {
         val s = _state.value
-        val auth = repo.resolvePaymentAuth(s.settings)
+        val apiKey = repo.getBackgroundPayMeGateApiKey()
         val btcAddr = s.effectiveOnRampBtcAddress.takeIf { it.isNotBlank() }
         val solAddr = s.effectiveOnRampSolAddress.takeIf { it.isNotBlank() }
         val targetAddr = if (targetAsset == CryptoAsset.BTC) btcAddr.orEmpty() else solAddr.orEmpty()
-        val resolvedFlow = if (flowType.equals("OFFRAMP", ignoreCase = true) ||
+        val isOffRamp = flowType.equals("OFFRAMP", ignoreCase = true) ||
             customDescription?.contains("Sell", ignoreCase = true) == true
-        ) {
-            "OFFRAMP"
-        } else {
-            "ONRAMP"
-        }
 
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null, statusBanner = null) }
             runCatching {
                 var latestWallet = s.payMeGateWallet
                 if (autoSyncBtcAndSol && (btcAddr != null || solAddr != null)) {
-                    latestWallet = payMeGateApi.syncBtcAndSolWallets(auth, btcAddr, solAddr)
+                    latestWallet = payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr)
                 }
                 val cleanEmail = customerEmail.trim()
                 if (cleanEmail.isNotEmpty() && cleanEmail != s.settings.payMeGateCustomerEmail) {
@@ -1312,7 +1268,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     _state.update { it.copy(settings = updatedSettings) }
                 }
                 val order = payMeGateApi.createOnRampOrder(
-                    auth = auth,
+                    apiKey = apiKey,
                     amountDecimal = amountDecimal,
                     currency = currency,
                     paymentMethodsKeys = paymentMethodsKeys,
@@ -1320,12 +1276,11 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     customerFullName = customerFullName.takeIf { it.isNotBlank() },
                     targetAsset = targetAsset.name,
                     targetAddress = targetAddr,
-                    description = customDescription,
-                    flowType = resolvedFlow
+                    description = customDescription
                 )
                 order to latestWallet
             }.onSuccess { (order, latestWallet) ->
-                val updatedOrders = repo.upsertPayMeGateOrder(order, explicitFlowType = resolvedFlow)
+                val updatedOrders = repo.upsertPayMeGateOrder(order)
                 val singleConcreteProvider = order.paymentMethodsKeys.size == 1 && order.paymentMethodsKeys.first() != "*"
                 val directUrl = if (singleConcreteProvider && order.directPaymentLink.isNotBlank()) {
                     order.directPaymentLink
@@ -1333,7 +1288,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     null
                 }
                 val destPrefix = if (s.isColdVaultOnRampTarget) "Cold Vault • " else ""
-                val flowPrefix = if (resolvedFlow == "OFFRAMP") "Sell • " else "On-Ramp • "
+                val flowPrefix = if (isOffRamp) "Sell • " else "On-Ramp • "
                 val checkoutTitle = if (order.paymentMethodsKeys == listOf("crypto")) {
                     "${destPrefix}Pay with Crypto (BTC / SOL)"
                 } else if (singleConcreteProvider) {
@@ -1345,7 +1300,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 val isCryptoPay = order.paymentMethodsKeys == listOf("crypto") || order.paymentMethodsKeys == listOf("*")
                 val badge = when {
-                    resolvedFlow == "OFFRAMP" -> "OFF-RAMP SELL"
+                    isOffRamp -> "OFF-RAMP SELL"
                     order.paymentMethodsKeys == listOf("crypto") -> "CRYPTO PAY"
                     else -> "ON-RAMP"
                 }
@@ -1354,7 +1309,6 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                         isLoadingPayMeGate = false,
                         payMeGateWallet = latestWallet ?: st.payMeGateWallet,
                         payMeGateOrders = updatedOrders,
-                        paymentSqlSummary = repo.paymentSqlDb.getSummary(),
                         activeCheckoutOrder = order,
                         showPaymentChoiceModal = false,
                         preselectedProviderKey = null,
@@ -1368,12 +1322,12 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                                 directProviderUrl = directUrl,
                                 relatedOrder = order,
                                 modeBadge = badge,
-                                quickSendAsset = if (isCryptoPay || resolvedFlow == "OFFRAMP") targetAsset else null
+                                quickSendAsset = if (isCryptoPay || isOffRamp) targetAsset else null
                             )
                         } else {
                             st.activeWebCheckout
                         },
-                        statusBanner = "Live PayMeGate $resolvedFlow order ${order.orderUUID.take(8)}… saved to SQL (${order.amount} ${order.currency})"
+                        statusBanner = "Live PayMeGate order ${order.orderUUID.take(8)}… ready (${order.amount} ${order.currency})"
                     )
                 }
             }.onFailure { err ->
@@ -1399,7 +1353,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         openAfterCreate: Boolean = true
     ) {
         val s = _state.value
-        val auth = repo.resolvePaymentAuth(s.settings)
+        val apiKey = repo.getBackgroundPayMeGateApiKey()
         val btcAddr = s.effectiveOnRampBtcAddress.takeIf { it.isNotBlank() }
         val solAddr = s.effectiveOnRampSolAddress.takeIf { it.isNotBlank() }
 
@@ -1408,10 +1362,10 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             runCatching {
                 var latestWallet = s.payMeGateWallet
                 if (autoSyncBtcAndSol && (btcAddr != null || solAddr != null)) {
-                    latestWallet = payMeGateApi.syncBtcAndSolWallets(auth, btcAddr, solAddr)
+                    latestWallet = payMeGateApi.syncBtcAndSolWallets(apiKey, btcAddr, solAddr)
                 }
                 val page = payMeGateApi.createProductPage(
-                    auth = auth,
+                    apiKey = apiKey,
                     name = name,
                     description = description,
                     amountDecimal = amountDecimal,
@@ -1425,13 +1379,11 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                 page to latestWallet
             }.onSuccess { (page, latestWallet) ->
                 val mergedPages = listOf(page) + _state.value.payMeGatePages.filterNot { it.productUUID == page.productUUID }
-                repo.paymentSqlDb.replaceHostedPages(mergedPages)
                 _state.update { st ->
                     st.copy(
                         isLoadingPayMeGate = false,
                         payMeGateWallet = latestWallet ?: st.payMeGateWallet,
                         payMeGatePages = mergedPages,
-                        paymentSqlSummary = repo.paymentSqlDb.getSummary(),
                         activeWebCheckout = if (openAfterCreate && page.checkoutUrl.isNotBlank()) {
                             ActiveWebCheckout(
                                 title = page.name,
@@ -1458,21 +1410,19 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun togglePayMeGatePageActive(page: PayMeGateProductPage) {
-        val auth = repo.resolvePaymentAuth(_state.value.settings)
+        val apiKey = repo.getBackgroundPayMeGateApiKey()
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
             runCatching {
-                payMeGateApi.setProductPageActive(auth, page.productUUID, !page.active)
+                payMeGateApi.setProductPageActive(apiKey, page.productUUID, !page.active)
             }.onSuccess { updatedPage ->
                 val updatedPages = _state.value.payMeGatePages.map {
                     if (it.productUUID == updatedPage.productUUID) updatedPage else it
                 }
-                repo.paymentSqlDb.replaceHostedPages(updatedPages)
                 _state.update { st ->
                     st.copy(
                         isLoadingPayMeGate = false,
                         payMeGatePages = updatedPages,
-                        paymentSqlSummary = repo.paymentSqlDb.getSummary(),
                         statusBanner = "Payment Page '${updatedPage.name}' is now ${if (updatedPage.active) "ACTIVE" else "PAUSED"}"
                     )
                 }
@@ -1488,11 +1438,11 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refreshPayMeGateOrder(order: PayMeGateOrderRecord) {
-        val auth = repo.resolvePaymentAuth(_state.value.settings)
+        val apiKey = repo.getBackgroundPayMeGateApiKey()
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
             runCatching {
-                payMeGateApi.getOrder(auth, order.orderUUID, order.targetAsset, order.targetAddress)
+                payMeGateApi.getOrder(apiKey, order.orderUUID, order.targetAsset, order.targetAddress)
             }.onSuccess { fresh ->
                 val updated = repo.upsertPayMeGateOrder(fresh)
                 _state.update { s ->
@@ -1502,7 +1452,6 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     s.copy(
                         isLoadingPayMeGate = false,
                         payMeGateOrders = updated,
-                        paymentSqlSummary = repo.paymentSqlDb.getSummary(),
                         activeCheckoutOrder = if (s.activeCheckoutOrder?.orderUUID == fresh.orderUUID) fresh else s.activeCheckoutOrder,
                         activeWebCheckout = updatedWeb,
                         statusBanner = "Order ${fresh.orderUUID.take(8)}… status: ${fresh.status}${fresh.provisioningStatus.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""}"
@@ -1518,11 +1467,11 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun cancelPayMeGateOrder(order: PayMeGateOrderRecord) {
-        val auth = repo.resolvePaymentAuth(_state.value.settings)
+        val apiKey = repo.getBackgroundPayMeGateApiKey()
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
             runCatching {
-                payMeGateApi.cancelOrder(auth, order.orderUUID)
+                payMeGateApi.cancelOrder(apiKey, order.orderUUID)
             }.onSuccess { cancelled ->
                 val merged = cancelled.copy(
                     orderUUID = cancelled.orderUUID.ifBlank { order.orderUUID },
@@ -1537,7 +1486,6 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
                     s.copy(
                         isLoadingPayMeGate = false,
                         payMeGateOrders = updated,
-                        paymentSqlSummary = repo.paymentSqlDb.getSummary(),
                         activeCheckoutOrder = if (s.activeCheckoutOrder?.orderUUID == merged.orderUUID) null else s.activeCheckoutOrder,
                         activeWebCheckout = if (s.activeWebCheckout?.relatedOrder?.orderUUID == merged.orderUUID) null else s.activeWebCheckout,
                         statusBanner = "Order ${merged.orderUUID.take(8)}… cancelled"
@@ -1569,24 +1517,19 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             solTreasuryAddress = solTreasury,
             customBtcApiUrl = newSettings.customBtcApiUrl.trim(),
             customSolRpcUrl = newSettings.customSolRpcUrl.trim(),
-            paymentServiceUrl = newSettings.paymentServiceUrl.trim().trimEnd('/'),
-            paymentServiceToken = newSettings.paymentServiceToken.trim(),
-            payMeGateApiKey = _state.value.settings.payMeGateApiKey.trim(),
             payMeGateCustomerEmail = newSettings.payMeGateCustomerEmail.trim()
         )
         repo.saveSettings(cleaned)
-        val auth = repo.resolvePaymentAuth(cleaned)
         _state.update {
             it.copy(
                 settings = cleaned,
-                paymentServiceMode = auth.modeLabel,
                 errorMessage = null,
                 statusBanner = "Settings saved"
             )
         }
         refreshPortfolio()
         PayMeGateBackgroundService.startOrSync(getApplication(), forceSync = true)
-        if (auth.isReady) {
+        if (repo.getBackgroundPayMeGateApiKey().isNotEmpty()) {
             refreshPayMeGate()
         }
     }

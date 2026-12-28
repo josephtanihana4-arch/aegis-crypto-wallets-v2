@@ -367,19 +367,16 @@ fun SellOffRampPopup(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "SQL Cloud Payment Service Not Connected",
+                                text = "Public Open-Source Build",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = AegisColors.WarningAmber
                             )
                             Text(
-                                text = "This public build connects to your SQL Cloud Payment Service URL in Vault → Settings so PayMeGate runs in the background without users entering an API key.",
+                                text = "PayMeGate runs automatically in the background with no user API key entry. Install your live background APK build to launch live PayMeGate orders.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AegisColors.TextSecondary
                             )
-                            OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-                                Text("Open SQL Service Settings")
-                            }
                         }
                     }
                 }
@@ -392,7 +389,7 @@ fun SellOffRampPopup(
                 Button(
                     onClick = {
                         if (!serviceReady) {
-                            localError = "Connect your SQL Cloud Payment Service URL in Settings first."
+                            localError = "Install the live background APK build to launch live PayMeGate orders."
                             return@Button
                         }
                         val amt = fiatAmountText.trim().toDoubleOrNull()
@@ -427,7 +424,7 @@ fun SellOffRampPopup(
                 }
 
                 Text(
-                    text = "Runs live PayMeGate orders in the background with SQL persistence (zero simulation, zero user API key required). Note: PayMeGate processes all 20 payment methods as hosted checkout orders.",
+                    text = "Runs live PayMeGate orders directly in the background (zero simulation, zero Cloud SQL, zero user API key required).",
                     style = MaterialTheme.typography.labelSmall,
                     color = AegisColors.TextMuted
                 )
