@@ -14,13 +14,16 @@ android {
         applicationId = "com.aegis.coldvault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 36
-        versionName = "1.31.0"
+        versionCode = 37
+        versionName = "1.32.0"
 
         val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         val defaultCnKey = (System.getenv("CHANGENOW_API_KEY") ?: "")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        val defaultDriveApiKey = (System.getenv("GOOGLE_DRIVE_API_KEY") ?: "")
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
         val defaultRelayUrl = (System.getenv("PAYMEGATE_RELAY_URL")
@@ -31,6 +34,7 @@ android {
             .replace("\"", "\\\"")
         buildConfigField("String", "DEFAULT_PAYMEGATE_API_KEY", "\"$defaultPmgKey\"")
         buildConfigField("String", "DEFAULT_CHANGENOW_API_KEY", "\"$defaultCnKey\"")
+        buildConfigField("String", "GOOGLE_DRIVE_API_KEY", "\"$defaultDriveApiKey\"")
         buildConfigField("String", "DEFAULT_PAYMEGATE_RELAY_URL", "\"$defaultRelayUrl\"")
         buildConfigField(
             "String",

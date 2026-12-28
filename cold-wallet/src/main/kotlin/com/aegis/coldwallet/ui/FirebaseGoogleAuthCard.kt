@@ -84,8 +84,12 @@ private suspend fun uploadColdWalletToGoogleDrive(
             )
             .build()
 
+        val apiKeyParam = com.aegis.coldwallet.BuildConfig.GOOGLE_DRIVE_API_KEY
+            .takeIf { it.isNotBlank() }
+            ?.let { "&key=$it" }
+            .orEmpty()
         val req = Request.Builder()
-            .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name")
+            .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name$apiKeyParam")
             .header("Authorization", "Bearer $accessToken")
             .post(body)
             .build()
