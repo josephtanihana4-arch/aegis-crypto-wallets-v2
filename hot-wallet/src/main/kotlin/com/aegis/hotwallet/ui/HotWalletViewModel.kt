@@ -218,8 +218,10 @@ data class HotWalletUiState(
 
     val fiatOnRampMethods: List<PayMeGatePaymentMethod> get() = payMeGateMethods.filterNot { it.isCrypto }
     val hasCryptoMethod: Boolean get() = payMeGateMethods.any { it.isCrypto }
-    val isPaymentServiceReady: Boolean
+    val hasBuiltInPayMeGateKey: Boolean
         get() = com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
+    val isPaymentServiceReady: Boolean
+        get() = hasBuiltInPayMeGateKey || settings.payMeGateApiKey.isNotBlank()
 
     val effectiveOnRampBtcAddress: String
         get() = incomingColdOnRamp?.request?.btcAddress?.takeIf { it.isNotBlank() } ?: activeBtcReceiveAddress
@@ -993,7 +995,8 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         _state.update {
             it.copy(
                 showPaymentChoiceModal = true,
-                preselectedProviderKey = preselectedProviderKey
+                preselectedProviderKey = preselectedProviderKey,
+                errorMessage = null
             )
         }
         if (current.isPaymentServiceReady && current.payMeGateMethods.isEmpty() && !current.isLoadingPayMeGate) {
@@ -1068,7 +1071,8 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
         _state.update {
             it.copy(
                 showSellOffRampModal = true,
-                preselectedOffRampProviderKey = preselectedProviderKey
+                preselectedOffRampProviderKey = preselectedProviderKey,
+                errorMessage = null
             )
         }
         if (current.isPaymentServiceReady && current.payMeGateMethods.isEmpty() && !current.isLoadingPayMeGate) {
@@ -1507,7 +1511,8 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             solTreasuryAddress = solTreasury,
             customBtcApiUrl = newSettings.customBtcApiUrl.trim(),
             customSolRpcUrl = newSettings.customSolRpcUrl.trim(),
-            payMeGateCustomerEmail = newSettings.payMeGateCustomerEmail.trim()
+            payMeGateCustomerEmail = newSettings.payMeGateCustomerEmail.trim(),
+            payMeGateApiKey = newSettings.payMeGateApiKey.trim()
         )
         repo.saveSettings(cleaned)
         _state.update {

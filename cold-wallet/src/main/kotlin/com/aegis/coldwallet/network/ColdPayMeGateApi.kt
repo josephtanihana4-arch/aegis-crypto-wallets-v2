@@ -139,6 +139,26 @@ class ColdPayMeGateApi(
         }.toString()
 
         val data = executeRequest(apiKey, "POST", "/v1/orders", body)
+        parseOrder(data)
+    }
+
+    suspend fun getOrder(apiKey: String, orderUUID: String): ColdPayMeGateOrder = withContext(Dispatchers.IO) {
+        val data = executeRequest(apiKey, "GET", "/v1/orders/${orderUUID.trim()}", null)
+        parseOrder(data)
+    }
+
+    suspend fun cancelOrder(
+        apiKey: String,
+        orderUUID: String,
+        reason: String = "Cancelled in Aegis Cold Vault"
+    ): ColdPayMeGateOrder = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("reason", reason) }.toString()
+        val data = executeRequest(apiKey, "POST", "/v1/orders/${orderUUID.trim()}/cancel", body)
+        val orderObj = (data["order"] as? JsonObject) ?: data
+        parseOrder(orderObj)
+    }
+
+    private fun parseOrder(data: JsonObject): ColdPayMeGateOrder {
         fun str(key: String): String {
             val el = data[key] ?: return ""
             return if (el.toString() == "null") "" else runCatching { el.jsonPrimitive.content }.getOrDefault("")
@@ -146,7 +166,7 @@ class ColdPayMeGateApi(
         val keys = data["paymentMethodsKeys"]?.jsonArray
             ?.mapNotNull { runCatching { it.jsonPrimitive.content }.getOrNull() }
             .orEmpty()
-        ColdPayMeGateOrder(
+        return ColdPayMeGateOrder(
             orderUUID = str("orderUUID"),
             amount = str("amount"),
             currency = str("currency"),
@@ -167,7 +187,7 @@ class ColdPayMeGateApi(
             .url("$baseUrl$path")
             .header("X-API-Key", cleanKey)
             .header("Accept", "application/json")
-            .header("User-Agent", "AegisColdVault/1.7")
+            .header("User-Agent", "AegisColdVault/1.8.1")
 
         when (method) {
             "GET" -> builder.get()

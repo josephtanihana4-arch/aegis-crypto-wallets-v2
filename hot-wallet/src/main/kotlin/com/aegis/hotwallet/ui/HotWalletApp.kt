@@ -355,6 +355,11 @@ fun HotWalletApp(
                     buySubTab = BuySubTab.PAYMENT_PAGES
                     activeTab = HotTab.BUY
                 },
+                onOpenSettings = {
+                    viewModel.dismissPaymentChoicePopup()
+                    vaultSubTab = VaultSubTab.SETTINGS
+                    activeTab = HotTab.VAULT
+                },
                 onDismiss = { viewModel.dismissPaymentChoicePopup() }
             )
         }
@@ -849,10 +854,16 @@ private fun PortfolioTab(
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Bitcoin (BTC)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.BitcoinOrange)
+                Text(
+                    text = "Bitcoin (BTC)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = AegisColors.BitcoinOrange,
+                    modifier = Modifier.weight(1f)
+                )
                 StatusPill("${state.activeBtcReceiveCount} BIP-84 Addr", AegisColors.BitcoinOrange)
             }
             Text(
@@ -911,10 +922,16 @@ private fun PortfolioTab(
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Solana (SOL)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaMint)
+                Text(
+                    text = "Solana (SOL)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = AegisColors.SolanaMint,
+                    modifier = Modifier.weight(1f)
+                )
                 StatusPill("${state.activeSolanaAccounts.size} SOL Acct", AegisColors.SolanaMint)
             }
             Text(
@@ -2158,6 +2175,7 @@ private fun VaultSettingsTab(
     var customBtcUrl by remember(state.settings) { mutableStateOf(state.settings.customBtcApiUrl) }
     var customSolUrl by remember(state.settings) { mutableStateOf(state.settings.customSolRpcUrl) }
     var payMeGateEmail by remember(state.settings) { mutableStateOf(state.settings.payMeGateCustomerEmail) }
+    var payMeGateApiKey by remember(state.settings) { mutableStateOf(state.settings.payMeGateApiKey) }
     var revealPin by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
 
@@ -2201,20 +2219,40 @@ private fun VaultSettingsTab(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("PayMeGate Private Service", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaPurple)
+                Text(
+                    text = "PayMeGate Private Service",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = AegisColors.SolanaPurple,
+                    modifier = Modifier.weight(1f)
+                )
                 StatusPill(
-                    text = if (state.isPaymentServiceReady) "PRIVATE LIVE" else "KEY REQUIRED AT BUILD",
+                    text = if (state.isPaymentServiceReady) "PRIVATE LIVE" else "KEY NEEDED",
                     color = if (state.isPaymentServiceReady) AegisColors.SuccessGreen else AegisColors.WarningAmber
                 )
             }
             Text(
-                text = "Private PayMeGate On-Ramp & Off-Ramp run together automatically in the background via your built-in merchant API key (zero public key prompts, zero Cloud SQL, zero simulation).",
+                text = if (state.hasBuiltInPayMeGateKey) {
+                    "Private PayMeGate On-Ramp & Off-Ramp run together automatically in the background via your built-in merchant API key (zero Cloud SQL, zero simulation)."
+                } else {
+                    "Public Open-Source APK build (no secret key embedded for GitHub safety). Install the PrivateLive APK from your private repo for zero-setup background access, or save your PayMeGate merchant key locally on this device below."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
+            if (!state.hasBuiltInPayMeGateKey) {
+                OutlinedTextField(
+                    value = payMeGateApiKey,
+                    onValueChange = { payMeGateApiKey = it },
+                    label = { Text("PayMeGate Merchant API Key (device-local)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             OutlinedTextField(
                 value = payMeGateEmail,
                 onValueChange = { payMeGateEmail = it },
@@ -2231,13 +2269,14 @@ private fun VaultSettingsTab(
                             solTreasuryAddress = solTreasury,
                             customBtcApiUrl = customBtcUrl,
                             customSolRpcUrl = customSolUrl,
-                            payMeGateCustomerEmail = payMeGateEmail
+                            payMeGateCustomerEmail = payMeGateEmail,
+                            payMeGateApiKey = payMeGateApiKey
                         )
                     )
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = AegisColors.SolanaPurple, contentColor = Color.White)
-            ) { Text("Save Receipt Email") }
+            ) { Text(if (state.hasBuiltInPayMeGateKey) "Save Receipt Email" else "Save PayMeGate Settings") }
         }
     }
 
@@ -2287,7 +2326,8 @@ private fun VaultSettingsTab(
                             solTreasuryAddress = solTreasury,
                             customBtcApiUrl = customBtcUrl,
                             customSolRpcUrl = customSolUrl,
-                            payMeGateCustomerEmail = payMeGateEmail
+                            payMeGateCustomerEmail = payMeGateEmail,
+                            payMeGateApiKey = payMeGateApiKey
                         )
                     )
                 },

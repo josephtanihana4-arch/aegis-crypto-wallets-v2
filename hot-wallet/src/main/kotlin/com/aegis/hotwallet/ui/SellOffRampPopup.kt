@@ -193,14 +193,15 @@ fun SellOffRampPopup(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = "Cold Vault: ${incomingSell.request.vaultLabel}",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = AegisColors.ColdCyan
+                                    color = AegisColors.ColdCyan,
+                                    modifier = Modifier.weight(1f)
                                 )
                                 StatusPill(
                                     text = if (incomingSell.signatureVerified) "ED25519 VERIFIED" else "COLD QR",
@@ -248,14 +249,15 @@ fun SellOffRampPopup(
                 // Step 2: Choose from PayMeGate's 20 Live Payment Methods
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "2. Choose PayMeGate Payment Method (${methodChoices.size} Live)",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = AegisColors.TextPrimary
+                        color = AegisColors.TextPrimary,
+                        modifier = Modifier.weight(1f)
                     )
                     StatusPill("LIVE API", AegisColors.SolanaMint)
                 }
@@ -357,37 +359,52 @@ fun SellOffRampPopup(
                 )
 
                 if (!serviceReady) {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(AegisColors.WarningAmber.copy(alpha = 0.14f))
                             .border(1.dp, AegisColors.WarningAmber, RoundedCornerShape(10.dp))
-                            .padding(10.dp)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Install the Private Live APK build with your PayMeGate API key built into the background service.",
+                            text = "This is the Public Open-Source APK (no merchant key embedded for GitHub safety). Install the PrivateLive APK from your private repo for zero-setup background access, or tap below to enter your PayMeGate key locally in Settings.",
                             style = MaterialTheme.typography.labelSmall,
                             color = AegisColors.WarningAmber
                         )
+                        OutlinedButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Open Vault Settings", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
 
-                localError?.let { err ->
-                    Text(err, color = AegisColors.DangerRed, style = MaterialTheme.typography.labelSmall)
+                val activeError = localError ?: state.errorMessage
+                if (!activeError.isNullOrBlank()) {
+                    Text(activeError, color = AegisColors.DangerRed, style = MaterialTheme.typography.labelSmall)
                 }
 
                 // Launch Live PayMeGate Order WebView
                 Button(
                     onClick = {
                         if (!serviceReady) {
-                            localError = "Private PayMeGate key is not configured in this build."
+                            onOpenSettings()
                             return@Button
                         }
                         val amt = fiatAmountText.trim().toDoubleOrNull()
                         if (amt == null || amt <= 0.0) {
                             localError = "Enter a valid positive amount."
                             return@Button
+                        }
+                        if (selectedMethodObj != null) {
+                            val minVal = selectedMethodObj.minimumAmount.toDoubleOrNull() ?: 0.0
+                            if (fiatCurrency.trim().equals(selectedMethodObj.minimumCurrency, ignoreCase = true) && amt < minVal) {
+                                localError = "${selectedMethodObj.displayName} requires at least ${selectedMethodObj.minimumAmount} ${selectedMethodObj.minimumCurrency}."
+                                return@Button
+                            }
                         }
                         val keys = if (selectedMethodKey == "*") listOf("*") else listOf(selectedMethodKey)
                         onCreatePayMeGateSellOrder(
@@ -409,14 +426,14 @@ fun SellOffRampPopup(
                         CircularProgressIndicator(modifier = Modifier.height(18.dp), strokeWidth = 2.dp, color = Color(0xFF1F0E00))
                     } else {
                         Text(
-                            text = "Open Live $selectedMethodLabel WebView",
+                            text = if (serviceReady) "Open Live $selectedMethodLabel WebView" else "Configure Key in Settings",
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
 
                 Text(
-                    text = "Runs live PayMeGate orders directly in the background (zero simulation, zero Cloud SQL, zero user API key required).",
+                    text = "Runs live PayMeGate orders directly in the background (zero simulation, zero Cloud SQL).",
                     style = MaterialTheme.typography.labelSmall,
                     color = AegisColors.TextMuted
                 )

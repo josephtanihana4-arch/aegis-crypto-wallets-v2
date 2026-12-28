@@ -323,7 +323,7 @@ class PayMeGateApi(
             .url("$baseUrl$path")
             .header("X-API-Key", cleanKey)
             .header("Accept", "application/json")
-            .header("User-Agent", "AegisHotWallet/1.6")
+            .header("User-Agent", "AegisHotWallet/1.8.1")
 
         when (method) {
             "GET" -> builder.get()

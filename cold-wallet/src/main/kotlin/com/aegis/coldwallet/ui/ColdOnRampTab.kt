@@ -95,6 +95,7 @@ fun ColdOnRampTab(
     var amountText by remember { mutableStateOf("50.00") }
     var currency by remember { mutableStateOf("USD") }
     var email by remember(state.payMeGatePrefs.receiptEmail) { mutableStateOf(state.payMeGatePrefs.receiptEmail) }
+    var localError by remember { mutableStateOf<String?>(null) }
 
     val serviceReady = state.isPayMeGateReady
     val liveMethods = state.payMeGateMethods
@@ -124,7 +125,7 @@ fun ColdOnRampTab(
                         color = AegisColors.TextPrimary
                     )
                     Text(
-                        text = "Private PayMeGate On-Ramp & Off-Ramp together in-app (zero QR codes, zero files, zero public key prompts, zero simulation).",
+                        text = "Private PayMeGate On-Ramp & Off-Ramp together in-app (zero QR codes, zero files, zero simulation).",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.TextSecondary
                     )
@@ -141,10 +142,14 @@ fun ColdOnRampTab(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 StatusPill(
                     text = when {
-                        !serviceReady -> "PRIVATE KEY NEEDED"
+                        !serviceReady -> "PUBLIC BUILD • KEY NEEDED"
                         state.payMeGateHealthy == true -> "PRIVATE LIVE"
                         state.payMeGateHealthy == false -> "RECONNECTING"
                         else -> "READY"
@@ -161,11 +166,16 @@ fun ColdOnRampTab(
             }
 
             if (!serviceReady) {
-                Text(
-                    text = "Install the Private Live APK build with your PayMeGate API key built into the background service.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AegisColors.WarningAmber
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "This is the Public Open-Source APK (no secret key embedded for GitHub safety). Install the PrivateLive APK from your private repo for zero-setup access, or add your PayMeGate key locally in Settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AegisColors.WarningAmber
+                    )
+                    OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                        Text("Open Cold Vault Settings", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
             }
 
             // Cold BTC & SOL destination addresses with 1-tap Copy
@@ -194,7 +204,7 @@ fun ColdOnRampTab(
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val isOnRamp = activeFlow == "ONRAMP"
         Button(
-            onClick = { activeFlow = "ONRAMP" },
+            onClick = { activeFlow = "ONRAMP"; localError = null },
             modifier = Modifier.weight(1f),
             colors = ButtonDefaults.buttonColors(
                 containerColor = if (isOnRamp) AegisColors.SolanaMint else AegisColors.CardDark,
@@ -204,7 +214,7 @@ fun ColdOnRampTab(
             Text("Buy / On-Ramp", fontWeight = FontWeight.Bold)
         }
         Button(
-            onClick = { activeFlow = "OFFRAMP" },
+            onClick = { activeFlow = "OFFRAMP"; localError = null },
             modifier = Modifier.weight(1f),
             colors = ButtonDefaults.buttonColors(
                 containerColor = if (!isOnRamp) AegisColors.BitcoinOrange else AegisColors.CardDark,
@@ -236,7 +246,7 @@ fun ColdOnRampTab(
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (sel) accent.copy(alpha = 0.18f) else AegisColors.CardDark)
                             .border(1.2.dp, if (sel) accent else AegisColors.BorderSubtle, RoundedCornerShape(10.dp))
-                            .clickable { selectedAsset = code }
+                            .clickable { selectedAsset = code; localError = null }
                             .padding(10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -249,7 +259,7 @@ fun ColdOnRampTab(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = amountText,
-                    onValueChange = { amountText = it },
+                    onValueChange = { amountText = it; localError = null },
                     label = { Text("Amount") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
@@ -266,7 +276,7 @@ fun ColdOnRampTab(
 
             OutlinedTextField(
                 value = email,
-                onValueChange = { email = it },
+                onValueChange = { email = it; localError = null },
                 label = { Text("Receipt Email (optional)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 singleLine = true,
@@ -294,7 +304,7 @@ fun ColdOnRampTab(
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (allSel) AegisColors.SolanaMint else AegisColors.CardDark)
                         .border(1.dp, if (allSel) AegisColors.SolanaMint else AegisColors.BorderSubtle, RoundedCornerShape(8.dp))
-                        .clickable { selectedMethodKey = "*" }
+                        .clickable { selectedMethodKey = "*"; localError = null }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 )
                 displayMethods.forEach { (key, label) ->
@@ -309,14 +319,32 @@ fun ColdOnRampTab(
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (sel) accent else AegisColors.CardDark)
                             .border(1.dp, if (sel) accent else AegisColors.BorderSubtle, RoundedCornerShape(8.dp))
-                            .clickable { selectedMethodKey = key }
+                            .clickable { selectedMethodKey = key; localError = null }
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
             }
 
+            localError?.let { err ->
+                Text(err, color = AegisColors.DangerRed, style = MaterialTheme.typography.labelSmall)
+            }
+
             Button(
                 onClick = {
+                    if (!serviceReady) {
+                        onOpenSettings()
+                        return@Button
+                    }
+                    val amt = amountText.trim().toDoubleOrNull()
+                    if (amt == null || amt <= 0.0) {
+                        localError = "Enter a valid positive amount (e.g. 50.00)."
+                        return@Button
+                    }
+                    val cleanEmail = email.trim()
+                    if (cleanEmail.isNotEmpty() && (!cleanEmail.contains("@") || !cleanEmail.contains("."))) {
+                        localError = "Enter a valid email address or leave blank."
+                        return@Button
+                    }
                     val keys = if (selectedMethodKey == "*") listOf("*") else listOf(selectedMethodKey)
                     onLaunchWebViewCheckout(
                         activeFlow == "OFFRAMP",
@@ -324,7 +352,7 @@ fun ColdOnRampTab(
                         keys,
                         amountText.trim(),
                         currency.trim().ifBlank { "USD" },
-                        email.trim()
+                        cleanEmail
                     )
                 },
                 enabled = !state.isLoadingPayMeGate,
@@ -340,7 +368,13 @@ fun ColdOnRampTab(
                     Icon(Icons.Default.CreditCard, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (activeFlow == "OFFRAMP") "Open Private Sell / Off-Ramp WebView" else "Open Private Buy / On-Ramp WebView",
+                        text = if (!serviceReady) {
+                            "Configure Key in Settings"
+                        } else if (activeFlow == "OFFRAMP") {
+                            "Open Private Sell / Off-Ramp WebView"
+                        } else {
+                            "Open Private Buy / On-Ramp WebView"
+                        },
                         fontWeight = FontWeight.Bold
                     )
                 }

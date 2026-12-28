@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,6 +75,7 @@ private enum class PagePaymentPreset {
     FIAT_ON_RAMP_ONLY
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BuyOnRampTab(
     state: HotWalletUiState,
@@ -147,10 +150,14 @@ fun BuyOnRampTab(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 StatusPill(
                     text = when {
-                        !serviceReady -> "PRIVATE KEY NEEDED"
+                        !serviceReady -> "PUBLIC BUILD • KEY NEEDED"
                         state.payMeGateHealthy == true -> "PRIVATE LIVE"
                         state.payMeGateHealthy == false -> "RECONNECTING"
                         else -> "SYNCING..."
@@ -170,11 +177,16 @@ fun BuyOnRampTab(
             }
 
             if (!serviceReady) {
-                Text(
-                    text = "Install the Private Live APK build with your PayMeGate API key built into the background service.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AegisColors.WarningAmber
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "This is the Public Open-Source APK (no secret key embedded for GitHub safety). Install the PrivateLive APK from your private repo for zero-setup access, or add your PayMeGate key locally in Settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AegisColors.WarningAmber
+                    )
+                    OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                        Text("Open Vault Settings", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
             }
 
             // Air-Gapped Cold Vault Destination / Source Banner
@@ -190,10 +202,14 @@ fun BuyOnRampTab(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             StatusPill("AIR-GAPPED COLD VAULT", AegisColors.ColdCyan)
                             if (state.incomingColdOnRamp?.signatureVerified == true || state.incomingColdOffRamp?.signatureVerified == true) {
                                 StatusPill("ED25519 VERIFIED", AegisColors.SuccessGreen)
@@ -322,7 +338,10 @@ fun BuyOnRampTab(
                 SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Private PayMeGate On-Ramp Service", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
-                        Text("Install the Private Live APK build with your PayMeGate API key built into the background service.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Text("This is the Public Open-Source APK. Install the PrivateLive APK from your private repo for built-in background access, or configure your own PayMeGate key locally in Vault Settings.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                            Text("Open Vault Settings")
+                        }
                     }
                 }
             } else {
@@ -356,7 +375,10 @@ fun BuyOnRampTab(
                 SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Private PayMeGate Hosted Pages", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
-                        Text("Install the Private Live APK build with your PayMeGate API key built into the background service.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Text("This is the Public Open-Source APK. Install the PrivateLive APK from your private repo for built-in background access, or configure your own PayMeGate key locally in Vault Settings.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                            Text("Open Vault Settings")
+                        }
                     }
                 }
             } else {
@@ -430,7 +452,6 @@ private fun OnRampServicesSection(
                     KeyValueRow("Net Settlement", "${order.netAmount} ${order.currency}", valueColor = AegisColors.SolanaMint)
                 }
                 if (order.checkoutUrl.isNotBlank()) {
-                    StaticQrImage(content = order.checkoutUrl)
                     Button(
                         onClick = {
                             onOpenInAppCheckout(
@@ -660,14 +681,15 @@ private fun OnRampServicesSection(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = "${order.amount} ${order.currency} (${order.targetAsset.ifBlank { "Crypto" }})",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = AegisColors.TextPrimary
+                                    color = AegisColors.TextPrimary,
+                                    modifier = Modifier.weight(1f)
                                 )
                                 StatusPill(
                                     text = order.status,

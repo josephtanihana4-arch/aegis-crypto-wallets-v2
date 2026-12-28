@@ -6,8 +6,19 @@ Two separate, production-oriented Android applications built with shared, verifi
 
 | App | Package ID | Network Permission | Role |
 |---|---|---|---|
-| **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing) **and** watch-only companion for the Cold Vault (builds unsigned BTC PSBTs & Solana messages, broadcasts after Cold Vault signs) |
-| **Aegis Cold Vault** | `com.aegis.coldvault` | **NONE** (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` explicitly stripped via `tools:node="remove"` + zero networking dependencies) | Strictly air-gapped offline key generator, dual-encrypted vault, human-readable transaction verifier, and offline QR / file signer |
+| **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing), live Mempool/Solana scanner, live PayMeGate On-Ramp & Off-Ramp (Sell) In-App WebView (20 live methods), **and** watch-only companion for Cold Vault |
+| **Aegis Cold Vault** | `com.aegis.coldvault` | `INTERNET`, `ACCESS_NETWORK_STATE` (PayMeGate On-Ramp/Off-Ramp WebView only), `CAMERA` | Dual-encrypted offline key generator, human-readable PSBT/Solana verifier & offline signer, plus direct in-app PayMeGate On-Ramp & Off-Ramp (Sell) WebView |
+
+## What's New in v1.8.1
+
+- **Fixed PayMeGate UI & Checkout Popups in BOTH Apps (`Aegis Hot Wallet` & `Aegis Cold Vault`)**:
+  - **Fixed crushed vertical `LIVE API` pill** (`StatusPill`) globally with single-line non-wrapping layout + `FlowRow` status badge groups and `weight(1f)` row titles across `SellOffRampPopup`, `PaymentChoicePopup`, `BuyOnRampTab`, `ColdOnRampTab`, `ColdWebCheckoutOverlay`, `HotWalletApp`, and `ColdWalletApp`.
+  - **Fixed hidden live API errors inside popups**: `SellOffRampPopup` and `PaymentChoicePopup` now surface live PayMeGate API errors immediately inside the dialog, make Receipt Email consistently optional across all flows, and validate per-method minimums upfront.
+  - **Removed residual On-Ramp QR code** from the active On-Ramp order card in `BuyOnRampTab` so On-Ramp & Off-Ramp stay 100% direct In-App WebView.
+  - **Eliminated Public APK dead-end while keeping PrivateLive 100% zero-setup**:
+    - **PrivateLive APK builds** (published in the private repo `aegis-crypto-wallets-private` with `PAYMEGATE_API_KEY` embedded at build time) run immediately in the background with **zero** key prompts or warning banners.
+    - **Public Open-Source APK builds** (published in the public repo `aegis-crypto-wallets` with zero embedded secrets for GitHub safety) clearly identify themselves and include an optional device-local PayMeGate API key setting in **Vault → Settings** / **Security** so they are never a dead end.
+  - **Added automated JUnit + live PayMeGate v1 API tests** (`PayMeGateLiveAndUiStateTest`, `ColdPayMeGateLiveAndUiStateTest`) covering health, all 20 live payment methods, wallet config, live On-Ramp & Off-Ramp order creation with blank email, checkout HTTPS verification, and order cancellation cleanup.
 
 ## What's New in v1.8.0
 

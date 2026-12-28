@@ -77,8 +77,10 @@ fun PaymentChoicePopup(
         customDescription: String?
     ) -> Unit,
     onSwitchToCreatePage: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val serviceReady = state.isPaymentServiceReady
     val fiatMethods = state.fiatOnRampMethods
     val incomingCold = state.incomingColdOnRamp
     val coldReq = incomingCold?.request
@@ -195,10 +197,10 @@ fun PaymentChoicePopup(
                             .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             StatusPill("AIR-GAPPED COLD VAULT DEST", AegisColors.ColdCyan)
                             if (incomingCold?.signatureVerified == true) {
@@ -223,7 +225,7 @@ fun PaymentChoicePopup(
                 // 3 Primary Payment Choice Cards
                 PaymentChoiceOptionCard(
                     title = "Fiat On-Ramp (Card / Apple Pay / Google Pay / PayPal)",
-                    subtitle = "${fiatMethods.size} live fiat providers: Stripe, Coinbase Pay, Cash App, Venmo, Transak, Topper, Banxa & more",
+                    subtitle = "${fiatMethods.size.takeIf { it > 0 } ?: 19} live fiat providers: Stripe, Coinbase Pay, Cash App, Venmo, Transak, Topper, Banxa & more",
                     icon = Icons.Default.CreditCard,
                     accent = AegisColors.SolanaMint,
                     selected = choiceMode == PaymentChoiceMode.FIAT_ON_RAMP,
@@ -347,7 +349,7 @@ fun PaymentChoicePopup(
                 }
 
                 // Auto-sync BTC & SOL payout wallets option when missing or targeting Cold Vault
-                if (btcMissingOnPayMeGate || solMissingOnPayMeGate || coldWalletMismatch) {
+                if (serviceReady && (btcMissingOnPayMeGate || solMissingOnPayMeGate || coldWalletMismatch)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -404,11 +406,11 @@ fun PaymentChoicePopup(
                     }
                 }
 
-                // Receipt Email (required by PayMeGate POST /v1/orders)
+                // Receipt Email (optional — PayMeGateApi supplies default checkout receipt if blank)
                 OutlinedTextField(
                     value = customerEmail,
                     onValueChange = { customerEmail = it; localValidationError = null },
-                    label = { Text("Email for PayMeGate Receipt (required)") },
+                    label = { Text("Receipt Email (optional)") },
                     placeholder = { Text("you@example.com") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     singleLine = true,
@@ -422,9 +424,34 @@ fun PaymentChoicePopup(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                localValidationError?.let { msg ->
+                if (!serviceReady) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AegisColors.WarningAmber.copy(alpha = 0.14f))
+                            .border(1.dp, AegisColors.WarningAmber, RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "This is the Public Open-Source APK (no merchant key embedded for GitHub safety). Install the PrivateLive APK from your private repo for zero-setup background access, or tap below to save your PayMeGate key locally in Settings.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AegisColors.WarningAmber
+                        )
+                        OutlinedButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Open Vault Settings", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+
+                val activeError = localValidationError ?: state.errorMessage
+                if (!activeError.isNullOrBlank()) {
                     Text(
-                        text = msg,
+                        text = activeError,
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.DangerRed,
                         fontWeight = FontWeight.SemiBold
@@ -434,6 +461,10 @@ fun PaymentChoicePopup(
                 // Primary Launch Checkout CTA
                 Button(
                     onClick = {
+                        if (!serviceReady) {
+                            onOpenSettings()
+                            return@Button
+                        }
                         val cleanAmt = amountText.trim()
                         val amtVal = cleanAmt.toDoubleOrNull()
                         if (amtVal == null || amtVal <= 0.0) {
@@ -448,8 +479,8 @@ fun PaymentChoicePopup(
                             }
                         }
                         val cleanEmail = customerEmail.trim()
-                        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
-                            localValidationError = "Enter your email address above so PayMeGate can issue your live checkout link."
+                        if (cleanEmail.isNotEmpty() && (!cleanEmail.contains("@") || !cleanEmail.contains("."))) {
+                            localValidationError = "Enter a valid email address (or leave blank to use default receipt email)."
                             return@Button
                         }
                         val keys = when (choiceMode) {
@@ -498,10 +529,14 @@ fun PaymentChoicePopup(
                         Text("Creating Live Checkout...")
                     } else {
                         Text(
-                            text = when (choiceMode) {
-                                PaymentChoiceMode.FIAT_ON_RAMP -> "Launch Fiat On-Ramp ($amountText $currency)"
-                                PaymentChoiceMode.CRYPTO_BTC_SOL -> "Launch Crypto Checkout (BTC / SOL)"
-                                PaymentChoiceMode.BOTH_FIAT_AND_CRYPTO -> "Launch All-Methods Checkout"
+                            text = if (!serviceReady) {
+                                "Configure Key in Settings"
+                            } else {
+                                when (choiceMode) {
+                                    PaymentChoiceMode.FIAT_ON_RAMP -> "Launch Fiat On-Ramp ($amountText $currency)"
+                                    PaymentChoiceMode.CRYPTO_BTC_SOL -> "Launch Crypto Checkout (BTC / SOL)"
+                                    PaymentChoiceMode.BOTH_FIAT_AND_CRYPTO -> "Launch All-Methods Checkout"
+                                }
                             },
                             fontWeight = FontWeight.Bold
                         )

@@ -94,8 +94,10 @@ data class ColdWalletUiState(
     val statusBanner: String? = null,
     val errorMessage: String? = null
 ) {
-    val isPayMeGateReady: Boolean
+    val hasBuiltInPayMeGateKey: Boolean
         get() = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
+    val isPayMeGateReady: Boolean
+        get() = hasBuiltInPayMeGateKey || payMeGatePrefs.apiKey.isNotBlank()
 }
 
 class ColdWalletViewModel(application: Application) : AndroidViewModel(application) {
@@ -107,6 +109,7 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun effectivePayMeGateApiKey(): String =
         com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.trim()
+            .ifEmpty { _state.value.payMeGatePrefs.apiKey.trim() }
 
     init {
         val internetDenied = ContextCompat.checkSelfPermission(

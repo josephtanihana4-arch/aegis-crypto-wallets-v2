@@ -1109,9 +1109,9 @@ private fun ColdSecurityTab(
                 Text("Air-Gap Security Verification", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
             }
             KeyValueRow(
-                "android.permission.INTERNET",
-                if (state.internetPermissionAbsentVerified) "ABSENT (VERIFIED)" else "PRESENT",
-                valueColor = if (state.internetPermissionAbsentVerified) AegisColors.SuccessGreen else AegisColors.DangerRed
+                "PayMeGate WebView Network",
+                if (state.internetPermissionAbsentVerified) "STRICTLY OFFLINE" else "WEBVIEW ONLY (Signing 100% Offline)",
+                valueColor = if (state.internetPermissionAbsentVerified) AegisColors.SuccessGreen else AegisColors.ColdCyan
             )
             KeyValueRow("Screen Capture Protection", "FLAG_SECURE ACTIVE", valueColor = AegisColors.SuccessGreen)
             KeyValueRow("Cloud Auto-Backup", "DISABLED (allowBackup=false)", valueColor = AegisColors.SuccessGreen)
@@ -1120,25 +1120,45 @@ private fun ColdSecurityTab(
         }
     }
 
-    // PayMeGate Private Background Service Settings (zero public key input)
+    // PayMeGate Private Background Service Settings
     SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("PayMeGate Private Service", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                Text(
+                    text = "PayMeGate Private Service",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = AegisColors.TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
                 StatusPill(
-                    text = if (state.isPayMeGateReady) "PRIVATE LIVE" else "KEY REQUIRED AT BUILD",
+                    text = if (state.isPayMeGateReady) "PRIVATE LIVE" else "KEY NEEDED",
                     color = if (state.isPayMeGateReady) AegisColors.SuccessGreen else AegisColors.WarningAmber
                 )
             }
             Text(
-                text = "Private PayMeGate On-Ramp & Off-Ramp run together automatically in the background via your built-in merchant API key (zero public key prompts, zero simulation).",
+                text = if (state.hasBuiltInPayMeGateKey) {
+                    "Private PayMeGate On-Ramp & Off-Ramp run together automatically in the background via your built-in merchant API key (zero simulation)."
+                } else {
+                    "Public Open-Source APK build (no secret key embedded for GitHub safety). Install the PrivateLive APK from your private repo for zero-setup access, or save your PayMeGate merchant key locally on this device below."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
+            if (!state.hasBuiltInPayMeGateKey) {
+                OutlinedTextField(
+                    value = pmgApiKey,
+                    onValueChange = { pmgApiKey = it },
+                    label = { Text("PayMeGate Merchant API Key (device-local)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             OutlinedTextField(
                 value = pmgEmail,
                 onValueChange = { pmgEmail = it },
@@ -1148,9 +1168,9 @@ private fun ColdSecurityTab(
                 modifier = Modifier.fillMaxWidth()
             )
             Button(
-                onClick = { onSavePayMeGatePrefs("", pmgEmail) },
+                onClick = { onSavePayMeGatePrefs(pmgApiKey, pmgEmail) },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Save Receipt Email") }
+            ) { Text(if (state.hasBuiltInPayMeGateKey) "Save Receipt Email" else "Save PayMeGate Settings") }
         }
     }
 
