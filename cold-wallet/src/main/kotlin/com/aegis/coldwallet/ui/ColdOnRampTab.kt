@@ -118,13 +118,13 @@ fun ColdOnRampTab(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "PayMeGate On-Ramp & Off-Ramp WebView",
+                        text = "Private On-Ramp & Private Off-Ramp WebView",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         color = AegisColors.TextPrimary
                     )
                     Text(
-                        text = "Direct in-app PayMeGate WebView (zero QR codes, zero files, zero simulation, API key runs in background).",
+                        text = "Private PayMeGate On-Ramp & Off-Ramp together in-app (zero QR codes, zero files, zero public key prompts, zero simulation).",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.TextSecondary
                     )
@@ -144,8 +144,8 @@ fun ColdOnRampTab(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusPill(
                     text = when {
-                        !serviceReady -> "ADD KEY (PUBLIC)"
-                        state.payMeGateHealthy == true -> "BG SERVICE LIVE"
+                        !serviceReady -> "PRIVATE KEY NEEDED"
+                        state.payMeGateHealthy == true -> "PRIVATE LIVE"
                         state.payMeGateHealthy == false -> "RECONNECTING"
                         else -> "READY"
                     },
@@ -157,18 +157,15 @@ fun ColdOnRampTab(
                     }
                 )
                 StatusPill("${displayMethods.size} LIVE METHODS", AegisColors.BitcoinOrange)
-                StatusPill("IN-APP WEBVIEW", AegisColors.ColdCyan)
+                StatusPill("ON-RAMP + OFF-RAMP", AegisColors.ColdCyan)
             }
 
             if (!serviceReady) {
                 Text(
-                    text = "Public open-source build: add your PayMeGate X-API-Key once in the Security tab to activate live On-Ramp & Off-Ramp WebView.",
+                    text = "Install the Private Live APK build with your PayMeGate API key built into the background service.",
                     style = MaterialTheme.typography.bodySmall,
                     color = AegisColors.WarningAmber
                 )
-                Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-                    Text("Add PayMeGate API Key in Security Tab", fontWeight = FontWeight.Bold)
-                }
             }
 
             // Cold BTC & SOL destination addresses with 1-tap Copy
@@ -320,10 +317,6 @@ fun ColdOnRampTab(
 
             Button(
                 onClick = {
-                    if (!serviceReady) {
-                        onOpenSettings()
-                        return@Button
-                    }
                     val keys = if (selectedMethodKey == "*") listOf("*") else listOf(selectedMethodKey)
                     onLaunchWebViewCheckout(
                         activeFlow == "OFFRAMP",
@@ -347,7 +340,7 @@ fun ColdOnRampTab(
                     Icon(Icons.Default.CreditCard, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (activeFlow == "OFFRAMP") "Open Live Sell / Off-Ramp WebView" else "Open Live Buy / On-Ramp WebView",
+                        text = if (activeFlow == "OFFRAMP") "Open Private Sell / Off-Ramp WebView" else "Open Private Buy / On-Ramp WebView",
                         fontWeight = FontWeight.Bold
                     )
                 }

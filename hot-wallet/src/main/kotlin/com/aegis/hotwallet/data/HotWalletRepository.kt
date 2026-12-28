@@ -35,7 +35,6 @@ data class HotWalletSettings(
     val solTreasuryAddress: String = "",
     val customBtcApiUrl: String = "",
     val customSolRpcUrl: String = "",
-    val payMeGateApiKey: String = "",
     val payMeGateCustomerEmail: String = ""
 )
 
@@ -90,12 +89,8 @@ class HotWalletRepository(context: Context) {
         return runCatching { json.decodeFromString<AirGapProtocol.WatchOnlyPairingPayload>(raw) }.getOrNull()
     }
 
-    fun hasBuiltInPayMeGateKey(): Boolean =
-        com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
-
     fun getBackgroundPayMeGateApiKey(): String =
         com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.trim()
-            .ifBlank { getSettings().payMeGateApiKey.trim() }
 
     fun getSettings(): HotWalletSettings {
         val raw = prefs.getString(KEY_SETTINGS, null)

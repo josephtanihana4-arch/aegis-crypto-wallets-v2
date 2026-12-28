@@ -161,7 +161,7 @@ class ColdPayMeGateApi(
     private fun executeRequest(apiKey: String, method: String, path: String, jsonBody: String?): JsonObject {
         val cleanKey = apiKey.trim()
         require(cleanKey.isNotEmpty()) {
-            "PayMeGate background service is not provisioned in this public build. Install the direct live background APK."
+            "Private PayMeGate API key is not configured in this build."
         }
         val builder = Request.Builder()
             .url("$baseUrl$path")

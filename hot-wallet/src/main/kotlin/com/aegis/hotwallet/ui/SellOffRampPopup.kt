@@ -365,22 +365,11 @@ fun SellOffRampPopup(
                             .border(1.dp, AegisColors.WarningAmber, RoundedCornerShape(10.dp))
                             .padding(10.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Public Build — Add PayMeGate API Key",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = AegisColors.WarningAmber
-                            )
-                            Text(
-                                text = "Paste your PayMeGate X-API-Key once in Vault → Settings to launch live Sell / Off-Ramp WebView orders.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AegisColors.TextSecondary
-                            )
-                            OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-                                Text("Open Settings to Add API Key")
-                            }
-                        }
+                        Text(
+                            text = "Install the Private Live APK build with your PayMeGate API key built into the background service.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AegisColors.WarningAmber
+                        )
                     }
                 }
 
@@ -392,7 +381,7 @@ fun SellOffRampPopup(
                 Button(
                     onClick = {
                         if (!serviceReady) {
-                            localError = "Add your PayMeGate API Key in Vault → Settings first."
+                            localError = "Private PayMeGate key is not configured in this build."
                             return@Button
                         }
                         val amt = fiatAmountText.trim().toDoubleOrNull()

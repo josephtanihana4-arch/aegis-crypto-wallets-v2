@@ -1120,8 +1120,7 @@ private fun ColdSecurityTab(
         }
     }
 
-    // PayMeGate Background Service / Public Build Settings
-    val hasBuiltInColdKey = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
+    // PayMeGate Private Background Service Settings (zero public key input)
     SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -1129,35 +1128,17 @@ private fun ColdSecurityTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("PayMeGate On-Ramp & Off-Ramp", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                Text("PayMeGate Private Service", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
                 StatusPill(
-                    text = when {
-                        hasBuiltInColdKey -> "LIVE IN BACKGROUND"
-                        state.isPayMeGateReady -> "KEY SAVED (LIVE)"
-                        else -> "ADD KEY (PUBLIC)"
-                    },
+                    text = if (state.isPayMeGateReady) "PRIVATE LIVE" else "KEY REQUIRED AT BUILD",
                     color = if (state.isPayMeGateReady) AegisColors.SuccessGreen else AegisColors.WarningAmber
                 )
             }
             Text(
-                text = if (hasBuiltInColdKey) {
-                    "PayMeGate runs automatically in the background — no API key setup is required on your phone."
-                } else {
-                    "Public open-source build: paste your PayMeGate X-API-Key below once to activate live On-Ramp & Off-Ramp WebView directly inside Cold Vault."
-                },
+                text = "Private PayMeGate On-Ramp & Off-Ramp run together automatically in the background via your built-in merchant API key (zero public key prompts, zero simulation).",
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
-            if (!hasBuiltInColdKey) {
-                OutlinedTextField(
-                    value = pmgApiKey,
-                    onValueChange = { pmgApiKey = it },
-                    label = { Text("PayMeGate X-API-Key (pmg_live_...)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
             OutlinedTextField(
                 value = pmgEmail,
                 onValueChange = { pmgEmail = it },
@@ -1167,9 +1148,9 @@ private fun ColdSecurityTab(
                 modifier = Modifier.fillMaxWidth()
             )
             Button(
-                onClick = { onSavePayMeGatePrefs(if (hasBuiltInColdKey) "" else pmgApiKey, pmgEmail) },
+                onClick = { onSavePayMeGatePrefs("", pmgEmail) },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text(if (hasBuiltInColdKey) "Save Receipt Email" else "Save PayMeGate Settings") }
+            ) { Text("Save Receipt Email") }
         }
     }
 

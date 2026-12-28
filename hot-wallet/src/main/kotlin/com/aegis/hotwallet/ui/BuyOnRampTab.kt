@@ -130,7 +130,7 @@ fun BuyOnRampTab(
                         color = AegisColors.TextPrimary
                     )
                     Text(
-                        text = "Direct Background PayMeGate On-Ramp, Off-Ramp & Hosted BTC/SOL Pages",
+                        text = "Private On-Ramp & Private Off-Ramp (PayMeGate Live WebView)",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.TextSecondary
                     )
@@ -150,8 +150,8 @@ fun BuyOnRampTab(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusPill(
                     text = when {
-                        !serviceReady -> "PUBLIC BUILD"
-                        state.payMeGateHealthy == true -> "BG SERVICE LIVE"
+                        !serviceReady -> "PRIVATE KEY NEEDED"
+                        state.payMeGateHealthy == true -> "PRIVATE LIVE"
                         state.payMeGateHealthy == false -> "RECONNECTING"
                         else -> "SYNCING..."
                     },
@@ -165,19 +165,16 @@ fun BuyOnRampTab(
                 val totalLiveCount = state.payMeGateMethods.size.takeIf { it > 0 } ?: PAYMEGATE_20_LIVE_METHODS.size
                 StatusPill("$totalLiveCount PAYMEGATE METHODS", AegisColors.BitcoinOrange)
                 if (serviceReady) {
-                    StatusPill("${fiatMethods.size} FIAT + CRYPTO", AegisColors.SolanaMint)
+                    StatusPill("ON-RAMP + OFF-RAMP", AegisColors.SolanaMint)
                 }
             }
 
             if (!serviceReady) {
                 Text(
-                    text = "Public open-source build: add your PayMeGate X-API-Key once in Vault → Settings to activate live On-Ramp & Off-Ramp WebView in the background.",
+                    text = "Install the Private Live APK build with your PayMeGate API key built into the background service.",
                     style = MaterialTheme.typography.bodySmall,
                     color = AegisColors.WarningAmber
                 )
-                Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-                    Text("Add PayMeGate API Key in Settings", fontWeight = FontWeight.Bold)
-                }
             }
 
             // Air-Gapped Cold Vault Destination / Source Banner
@@ -324,9 +321,8 @@ fun BuyOnRampTab(
             if (!serviceReady) {
                 SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("PayMeGate API Key Needed (Public Build)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
-                        Text("Add your PayMeGate X-API-Key once in Vault → Settings to activate live Fiat On-Ramp & Crypto WebView checkout.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
-                        Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open Vault → Settings") }
+                        Text("Private PayMeGate On-Ramp Service", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
+                        Text("Install the Private Live APK build with your PayMeGate API key built into the background service.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
                     }
                 }
             } else {
@@ -359,9 +355,8 @@ fun BuyOnRampTab(
             if (!serviceReady) {
                 SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("PayMeGate API Key Needed (Public Build)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
-                        Text("Add your PayMeGate X-API-Key once in Vault → Settings to create & manage live Hosted BTC & SOL Payment Pages.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
-                        Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open Vault → Settings") }
+                        Text("Private PayMeGate Hosted Pages", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
+                        Text("Install the Private Live APK build with your PayMeGate API key built into the background service.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
                     }
                 }
             } else {

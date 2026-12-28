@@ -94,7 +94,7 @@ import java.util.Locale
 
 private enum class HotTab { PORTFOLIO, SEND, SCAN, BUY, VAULT }
 private enum class VaultSubTab { RECEIVE, ADDRESSES, SETTINGS }
-private enum class ScannerPurpose { PAIR_COLD, SCAN_PAYMENT_QR, SCAN_ADD_ADDRESS, SCAN_EXPLORER, SCAN_SIGNED_TX, SCAN_COLD_ONRAMP, SCAN_PMG_API_KEY }
+private enum class ScannerPurpose { PAIR_COLD, SCAN_PAYMENT_QR, SCAN_ADD_ADDRESS, SCAN_EXPLORER, SCAN_SIGNED_TX, SCAN_COLD_ONRAMP }
 private enum class OnboardingMode { CHOOSE, CREATE_SHOW_SEED, IMPORT_SEED }
 
 @Composable
@@ -147,18 +147,12 @@ fun HotWalletApp(
                             viewModel.importColdOffRampRequest(text) {
                                 buySubTab = BuySubTab.OFF_RAMP_SELL
                             }
-                        } else if (text.startsWith("AEGIS-PMGKEY:")) {
-                            viewModel.importPayMeGateApiKeyFromQr(text)
-                            activeTab = HotTab.BUY
                         } else {
                             activeTab = HotTab.BUY
                             viewModel.importColdOnRampRequest(text) {
                                 buySubTab = BuySubTab.PAYMENT_PAGES
                             }
                         }
-                    }
-                    ScannerPurpose.SCAN_PMG_API_KEY -> {
-                        viewModel.importPayMeGateApiKeyFromQr(String(bytes, Charsets.UTF_8))
                     }
                     else -> Unit
                 }
@@ -182,29 +176,24 @@ fun HotWalletApp(
             OfflineQrScannerSheet(
                 title = when (purpose) {
                     ScannerPurpose.PAIR_COLD -> "Pair Air-Gapped Cold Vault"
-                    ScannerPurpose.SCAN_PAYMENT_QR -> "Scan BTC / SOL / Cold Ramp QR"
+                    ScannerPurpose.SCAN_PAYMENT_QR -> "Scan BTC / SOL QR"
                     ScannerPurpose.SCAN_ADD_ADDRESS -> "Scan BTC / SOL Address to Save"
                     ScannerPurpose.SCAN_EXPLORER -> "Scan BTC / SOL Address for Live Explorer"
                     ScannerPurpose.SCAN_SIGNED_TX -> "Scan Signed TX from Cold Vault"
-                    ScannerPurpose.SCAN_COLD_ONRAMP -> "Scan Cold Vault Buy / Sell / Key QR"
-                    ScannerPurpose.SCAN_PMG_API_KEY -> "Scan PayMeGate API Key QR"
+                    ScannerPurpose.SCAN_COLD_ONRAMP -> "Scan Cold Vault QR"
                 },
                 subtitle = when (purpose) {
                     ScannerPurpose.PAIR_COLD -> "Point camera at the Watch-Only Pairing QR on Aegis Cold Vault"
-                    ScannerPurpose.SCAN_PAYMENT_QR -> "Supports BTC/SOL addresses, BIP-21, Solana Pay, Cold Buy/Sell QRs, and API Key QRs"
+                    ScannerPurpose.SCAN_PAYMENT_QR -> "Supports BTC/SOL addresses, BIP-21, and Solana Pay QRs"
                     ScannerPurpose.SCAN_ADD_ADDRESS -> "Scan any real Bitcoin Mainnet or Solana Mainnet-Beta address QR"
                     ScannerPurpose.SCAN_EXPLORER -> "Inspect any real BTC (mempool.space) or SOL Mainnet address & balance"
                     ScannerPurpose.SCAN_SIGNED_TX -> "Point camera at the Signed QR displayed by Aegis Cold Vault"
-                    ScannerPurpose.SCAN_COLD_ONRAMP -> "Scan Buy (AEGIS-ONRAMP), Sell (AEGIS-OFFRAMP), or API Key (AEGIS-PMGKEY) QR from Aegis Cold Vault"
-                    ScannerPurpose.SCAN_PMG_API_KEY -> "Point camera at the PayMeGate API Key Sync QR in Aegis Cold Vault → Security"
+                    ScannerPurpose.SCAN_COLD_ONRAMP -> "Point camera at a QR from Aegis Cold Vault"
                 },
                 onPayloadScanned = { payload ->
                     activeScanner = null
                     when (purpose) {
                         ScannerPurpose.PAIR_COLD -> viewModel.importColdPairing(payload)
-                        ScannerPurpose.SCAN_PMG_API_KEY -> {
-                            viewModel.importPayMeGateApiKeyFromQr(payload)
-                        }
                         ScannerPurpose.SCAN_COLD_ONRAMP -> {
                             val trimmed = payload.trim()
                             if (trimmed.startsWith(AirGapProtocol.PREFIX_COLD_OFFRAMP) || trimmed.contains("\"offRampMode\"")) {
@@ -212,9 +201,6 @@ fun HotWalletApp(
                                 viewModel.importColdOffRampRequest(trimmed) {
                                     buySubTab = BuySubTab.OFF_RAMP_SELL
                                 }
-                            } else if (trimmed.startsWith("AEGIS-PMGKEY:")) {
-                                viewModel.importPayMeGateApiKeyFromQr(trimmed)
-                                activeTab = HotTab.BUY
                             } else {
                                 activeTab = HotTab.BUY
                                 viewModel.importColdOnRampRequest(trimmed) {
@@ -234,8 +220,6 @@ fun HotWalletApp(
                                 viewModel.importColdOffRampRequest(trimmed) {
                                     buySubTab = BuySubTab.OFF_RAMP_SELL
                                 }
-                            } else if (trimmed.startsWith("AEGIS-PMGKEY:")) {
-                                viewModel.importPayMeGateApiKeyFromQr(trimmed)
                             } else {
                                 runCatching { PaymentUriParser.parse(trimmed) }.onSuccess { parsed ->
                                     val asset = if (parsed.asset == PaymentUriParser.DetectedAsset.BTC) CryptoAsset.BTC else CryptoAsset.SOL
@@ -706,7 +690,6 @@ fun HotWalletApp(
                             VaultSubTab.SETTINGS -> VaultSettingsTab(
                                 state = state,
                                 onSaveSettings = { viewModel.saveSettings(it) },
-                                onScanPayMeGateKeyQr = { activeScanner = ScannerPurpose.SCAN_PMG_API_KEY },
                                 onPairColdQr = { activeScanner = ScannerPurpose.PAIR_COLD },
                                 onPairColdFile = {
                                     fileImportMode = ScannerPurpose.PAIR_COLD
@@ -2160,7 +2143,6 @@ private fun ColdBridgeOverlay(
 private fun VaultSettingsTab(
     state: HotWalletUiState,
     onSaveSettings: (HotWalletSettings) -> Unit,
-    onScanPayMeGateKeyQr: () -> Unit,
     onPairColdQr: () -> Unit,
     onPairColdFile: () -> Unit,
     onBroadcastStandaloneQr: () -> Unit,
@@ -2175,9 +2157,7 @@ private fun VaultSettingsTab(
     var solTreasury by remember(state.settings) { mutableStateOf(state.settings.solTreasuryAddress) }
     var customBtcUrl by remember(state.settings) { mutableStateOf(state.settings.customBtcApiUrl) }
     var customSolUrl by remember(state.settings) { mutableStateOf(state.settings.customSolRpcUrl) }
-    var payMeGateKey by remember(state.settings) { mutableStateOf(state.settings.payMeGateApiKey) }
     var payMeGateEmail by remember(state.settings) { mutableStateOf(state.settings.payMeGateCustomerEmail) }
-    val hasBuiltInKey = com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
     var revealPin by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
 
@@ -2224,35 +2204,17 @@ private fun VaultSettingsTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("PayMeGate Background Service", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaPurple)
+                Text("PayMeGate Private Service", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaPurple)
                 StatusPill(
-                    text = when {
-                        hasBuiltInKey -> "LIVE IN BACKGROUND"
-                        state.isPaymentServiceReady -> "KEY SAVED (LIVE)"
-                        else -> "ADD KEY (PUBLIC)"
-                    },
+                    text = if (state.isPaymentServiceReady) "PRIVATE LIVE" else "KEY REQUIRED AT BUILD",
                     color = if (state.isPaymentServiceReady) AegisColors.SuccessGreen else AegisColors.WarningAmber
                 )
             }
             Text(
-                text = if (hasBuiltInKey) {
-                    "PayMeGate On-Ramp & Off-Ramp run directly in the background inside the app — zero Cloud SQL, zero external backend, and no API key required from users."
-                } else {
-                    "Public open-source build: paste your PayMeGate X-API-Key below once to activate live On-Ramp & Off-Ramp WebView in the background (stored locally on your device only)."
-                },
+                text = "Private PayMeGate On-Ramp & Off-Ramp run together automatically in the background via your built-in merchant API key (zero public key prompts, zero Cloud SQL, zero simulation).",
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
-            if (!hasBuiltInKey) {
-                OutlinedTextField(
-                    value = payMeGateKey,
-                    onValueChange = { payMeGateKey = it },
-                    label = { Text("PayMeGate X-API-Key (pmg_live_...)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
             OutlinedTextField(
                 value = payMeGateEmail,
                 onValueChange = { payMeGateEmail = it },
@@ -2269,14 +2231,13 @@ private fun VaultSettingsTab(
                             solTreasuryAddress = solTreasury,
                             customBtcApiUrl = customBtcUrl,
                             customSolRpcUrl = customSolUrl,
-                            payMeGateApiKey = payMeGateKey,
                             payMeGateCustomerEmail = payMeGateEmail
                         )
                     )
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = AegisColors.SolanaPurple, contentColor = Color.White)
-            ) { Text(if (hasBuiltInKey) "Save Receipt Email" else "Save PayMeGate Settings") }
+            ) { Text("Save Receipt Email") }
         }
     }
 
@@ -2326,7 +2287,6 @@ private fun VaultSettingsTab(
                             solTreasuryAddress = solTreasury,
                             customBtcApiUrl = customBtcUrl,
                             customSolRpcUrl = customSolUrl,
-                            payMeGateApiKey = payMeGateKey,
                             payMeGateCustomerEmail = payMeGateEmail
                         )
                     )
