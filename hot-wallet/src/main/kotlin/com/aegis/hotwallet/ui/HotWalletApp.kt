@@ -2175,7 +2175,9 @@ private fun VaultSettingsTab(
     var solTreasury by remember(state.settings) { mutableStateOf(state.settings.solTreasuryAddress) }
     var customBtcUrl by remember(state.settings) { mutableStateOf(state.settings.customBtcApiUrl) }
     var customSolUrl by remember(state.settings) { mutableStateOf(state.settings.customSolRpcUrl) }
+    var payMeGateKey by remember(state.settings) { mutableStateOf(state.settings.payMeGateApiKey) }
     var payMeGateEmail by remember(state.settings) { mutableStateOf(state.settings.payMeGateCustomerEmail) }
+    val hasBuiltInKey = com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
     var revealPin by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
 
@@ -2224,15 +2226,33 @@ private fun VaultSettingsTab(
             ) {
                 Text("PayMeGate Background Service", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaPurple)
                 StatusPill(
-                    text = if (state.isPaymentServiceReady) "LIVE IN BACKGROUND" else "PUBLIC BUILD",
+                    text = when {
+                        hasBuiltInKey -> "LIVE IN BACKGROUND"
+                        state.isPaymentServiceReady -> "KEY SAVED (LIVE)"
+                        else -> "ADD KEY (PUBLIC)"
+                    },
                     color = if (state.isPaymentServiceReady) AegisColors.SuccessGreen else AegisColors.WarningAmber
                 )
             }
             Text(
-                text = "PayMeGate On-Ramp & Off-Ramp run directly in the background inside the app — zero Cloud SQL, zero external backend, and no API key required from users.",
+                text = if (hasBuiltInKey) {
+                    "PayMeGate On-Ramp & Off-Ramp run directly in the background inside the app — zero Cloud SQL, zero external backend, and no API key required from users."
+                } else {
+                    "Public open-source build: paste your PayMeGate X-API-Key below once to activate live On-Ramp & Off-Ramp WebView in the background (stored locally on your device only)."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
+            if (!hasBuiltInKey) {
+                OutlinedTextField(
+                    value = payMeGateKey,
+                    onValueChange = { payMeGateKey = it },
+                    label = { Text("PayMeGate X-API-Key (pmg_live_...)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             OutlinedTextField(
                 value = payMeGateEmail,
                 onValueChange = { payMeGateEmail = it },
@@ -2249,13 +2269,14 @@ private fun VaultSettingsTab(
                             solTreasuryAddress = solTreasury,
                             customBtcApiUrl = customBtcUrl,
                             customSolRpcUrl = customSolUrl,
+                            payMeGateApiKey = payMeGateKey,
                             payMeGateCustomerEmail = payMeGateEmail
                         )
                     )
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = AegisColors.SolanaPurple, contentColor = Color.White)
-            ) { Text("Save Receipt Email") }
+            ) { Text(if (hasBuiltInKey) "Save Receipt Email" else "Save PayMeGate Settings") }
         }
     }
 
@@ -2305,6 +2326,7 @@ private fun VaultSettingsTab(
                             solTreasuryAddress = solTreasury,
                             customBtcApiUrl = customBtcUrl,
                             customSolRpcUrl = customSolUrl,
+                            payMeGateApiKey = payMeGateKey,
                             payMeGateCustomerEmail = payMeGateEmail
                         )
                     )

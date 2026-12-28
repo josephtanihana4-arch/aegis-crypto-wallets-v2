@@ -254,6 +254,7 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                                 email = email
                             )
                         },
+                        onOpenSettings = { activeTab = ColdTab.SECURITY },
                         onCopy = { label, text -> copyColdAddress(context, label, text) }
                     )
                     ColdTab.PAIR_KEYS -> ColdPairAndKeysTab(
@@ -1119,7 +1120,8 @@ private fun ColdSecurityTab(
         }
     }
 
-    // Offline Checkout Receipt Email Preference (zero internet access; no API key required on phone)
+    // PayMeGate Background Service / Public Build Settings
+    val hasBuiltInColdKey = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
     SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -1127,17 +1129,35 @@ private fun ColdSecurityTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Checkout Receipt Email (Offline)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                Text("PayMeGate On-Ramp & Off-Ramp", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
                 StatusPill(
-                    text = if (state.payMeGatePrefs.receiptEmail.isNotBlank()) "SAVED" else "OPTIONAL",
-                    color = if (state.payMeGatePrefs.receiptEmail.isNotBlank()) AegisColors.SuccessGreen else AegisColors.ColdCyan
+                    text = when {
+                        hasBuiltInColdKey -> "LIVE IN BACKGROUND"
+                        state.isPayMeGateReady -> "KEY SAVED (LIVE)"
+                        else -> "ADD KEY (PUBLIC)"
+                    },
+                    color = if (state.isPayMeGateReady) AegisColors.SuccessGreen else AegisColors.WarningAmber
                 )
             }
             Text(
-                text = "PayMeGate runs automatically in the background via Aegis Payment Service — no API key setup is required on your phone. Optionally save a default receipt email for offline Buy/Sell QRs.",
+                text = if (hasBuiltInColdKey) {
+                    "PayMeGate runs automatically in the background — no API key setup is required on your phone."
+                } else {
+                    "Public open-source build: paste your PayMeGate X-API-Key below once to activate live On-Ramp & Off-Ramp WebView directly inside Cold Vault."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
+            if (!hasBuiltInColdKey) {
+                OutlinedTextField(
+                    value = pmgApiKey,
+                    onValueChange = { pmgApiKey = it },
+                    label = { Text("PayMeGate X-API-Key (pmg_live_...)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             OutlinedTextField(
                 value = pmgEmail,
                 onValueChange = { pmgEmail = it },
@@ -1147,9 +1167,9 @@ private fun ColdSecurityTab(
                 modifier = Modifier.fillMaxWidth()
             )
             Button(
-                onClick = { onSavePayMeGatePrefs("", pmgEmail) },
+                onClick = { onSavePayMeGatePrefs(if (hasBuiltInColdKey) "" else pmgApiKey, pmgEmail) },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Save Receipt Email") }
+            ) { Text(if (hasBuiltInColdKey) "Save Receipt Email" else "Save PayMeGate Settings") }
         }
     }
 

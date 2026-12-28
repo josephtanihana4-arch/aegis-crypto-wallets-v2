@@ -95,7 +95,8 @@ data class ColdWalletUiState(
     val errorMessage: String? = null
 ) {
     val isPayMeGateReady: Boolean
-        get() = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
+        get() = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank() ||
+            payMeGatePrefs.apiKey.isNotBlank()
 }
 
 class ColdWalletViewModel(application: Application) : AndroidViewModel(application) {
@@ -104,6 +105,10 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _state = MutableStateFlow(ColdWalletUiState())
     val state: StateFlow<ColdWalletUiState> = _state.asStateFlow()
+
+    private fun effectivePayMeGateApiKey(): String =
+        com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.trim()
+            .ifBlank { repo.getPayMeGatePrefs().apiKey.trim() }
 
     init {
         val internetDenied = ContextCompat.checkSelfPermission(
@@ -119,13 +124,13 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
                 internetPermissionAbsentVerified = internetDenied
             )
         }
-        if (com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()) {
+        if (effectivePayMeGateApiKey().isNotEmpty()) {
             refreshColdPayMeGate(false)
         }
     }
 
     fun refreshColdPayMeGate(forceFetch: Boolean = false) {
-        val apiKey = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.trim()
+        val apiKey = effectivePayMeGateApiKey()
         if (apiKey.isEmpty()) return
         viewModelScope.launch {
             _state.update { it.copy(isLoadingPayMeGate = true, errorMessage = null) }
@@ -150,7 +155,7 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
         currency: String,
         email: String
     ) {
-        val apiKey = com.aegis.coldwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.trim()
+        val apiKey = effectivePayMeGateApiKey()
         val pairing = _state.value.pairingPayload ?: return
         val btcAddr = pairing.btcReceiveAddress0
         val solAddr = pairing.solanaAddress
@@ -410,8 +415,11 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
             it.copy(
                 payMeGatePrefs = saved,
                 errorMessage = null,
-                statusBanner = "Saved PayMeGate API Key & preferences locally inside Cold Vault (offline only)."
+                statusBanner = "Saved PayMeGate settings on this device."
             )
+        }
+        if (effectivePayMeGateApiKey().isNotEmpty()) {
+            refreshColdPayMeGate(true)
         }
     }
 

@@ -171,10 +171,13 @@ fun BuyOnRampTab(
 
             if (!serviceReady) {
                 Text(
-                    text = "PayMeGate runs automatically in the background (no user API key entry). This open-source public build omits private credentials; install your live background APK build to activate live orders.",
+                    text = "Public open-source build: add your PayMeGate X-API-Key once in Vault → Settings to activate live On-Ramp & Off-Ramp WebView in the background.",
                     style = MaterialTheme.typography.bodySmall,
                     color = AegisColors.WarningAmber
                 )
+                Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                    Text("Add PayMeGate API Key in Settings", fontWeight = FontWeight.Bold)
+                }
             }
 
             // Air-Gapped Cold Vault Destination / Source Banner
@@ -321,8 +324,9 @@ fun BuyOnRampTab(
             if (!serviceReady) {
                 SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("PayMeGate Background Service (Public Build)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
-                        Text("PayMeGate runs automatically in the background with no user API key entry. Install your live background APK build to load live Fiat On-Ramp & Crypto Checkout.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Text("PayMeGate API Key Needed (Public Build)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
+                        Text("Add your PayMeGate X-API-Key once in Vault → Settings to activate live Fiat On-Ramp & Crypto WebView checkout.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open Vault → Settings") }
                     }
                 }
             } else {
@@ -355,8 +359,9 @@ fun BuyOnRampTab(
             if (!serviceReady) {
                 SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("PayMeGate Background Service (Public Build)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
-                        Text("PayMeGate runs automatically in the background with no user API key entry. Install your live background APK build to create & manage live Hosted BTC & SOL Payment Pages.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Text("PayMeGate API Key Needed (Public Build)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
+                        Text("Add your PayMeGate X-API-Key once in Vault → Settings to create & manage live Hosted BTC & SOL Payment Pages.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open Vault → Settings") }
                     }
                 }
             } else {

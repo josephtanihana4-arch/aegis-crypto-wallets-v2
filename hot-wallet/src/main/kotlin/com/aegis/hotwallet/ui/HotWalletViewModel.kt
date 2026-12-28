@@ -219,7 +219,8 @@ data class HotWalletUiState(
     val fiatOnRampMethods: List<PayMeGatePaymentMethod> get() = payMeGateMethods.filterNot { it.isCrypto }
     val hasCryptoMethod: Boolean get() = payMeGateMethods.any { it.isCrypto }
     val isPaymentServiceReady: Boolean
-        get() = com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank()
+        get() = com.aegis.hotwallet.BuildConfig.DEFAULT_PAYMEGATE_API_KEY.isNotBlank() ||
+            settings.payMeGateApiKey.isNotBlank()
 
     val effectiveOnRampBtcAddress: String
         get() = incomingColdOnRamp?.request?.btcAddress?.takeIf { it.isNotBlank() } ?: activeBtcReceiveAddress
@@ -1517,6 +1518,7 @@ class HotWalletViewModel(application: Application) : AndroidViewModel(applicatio
             solTreasuryAddress = solTreasury,
             customBtcApiUrl = newSettings.customBtcApiUrl.trim(),
             customSolRpcUrl = newSettings.customSolRpcUrl.trim(),
+            payMeGateApiKey = newSettings.payMeGateApiKey.trim(),
             payMeGateCustomerEmail = newSettings.payMeGateCustomerEmail.trim()
         )
         repo.saveSettings(cleaned)

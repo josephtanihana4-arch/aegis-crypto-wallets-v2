@@ -86,6 +86,7 @@ fun ColdOnRampTab(
         currency: String,
         email: String
     ) -> Unit,
+    onOpenSettings: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
     var activeFlow by remember { mutableStateOf("ONRAMP") } // "ONRAMP" or "OFFRAMP"
@@ -143,7 +144,7 @@ fun ColdOnRampTab(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusPill(
                     text = when {
-                        !serviceReady -> "PUBLIC BUILD"
+                        !serviceReady -> "ADD KEY (PUBLIC)"
                         state.payMeGateHealthy == true -> "BG SERVICE LIVE"
                         state.payMeGateHealthy == false -> "RECONNECTING"
                         else -> "READY"
@@ -157,6 +158,17 @@ fun ColdOnRampTab(
                 )
                 StatusPill("${displayMethods.size} LIVE METHODS", AegisColors.BitcoinOrange)
                 StatusPill("IN-APP WEBVIEW", AegisColors.ColdCyan)
+            }
+
+            if (!serviceReady) {
+                Text(
+                    text = "Public open-source build: add your PayMeGate X-API-Key once in the Security tab to activate live On-Ramp & Off-Ramp WebView.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AegisColors.WarningAmber
+                )
+                Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                    Text("Add PayMeGate API Key in Security Tab", fontWeight = FontWeight.Bold)
+                }
             }
 
             // Cold BTC & SOL destination addresses with 1-tap Copy
@@ -308,6 +320,10 @@ fun ColdOnRampTab(
 
             Button(
                 onClick = {
+                    if (!serviceReady) {
+                        onOpenSettings()
+                        return@Button
+                    }
                     val keys = if (selectedMethodKey == "*") listOf("*") else listOf(selectedMethodKey)
                     onLaunchWebViewCheckout(
                         activeFlow == "OFFRAMP",

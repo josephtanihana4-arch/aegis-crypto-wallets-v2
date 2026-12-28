@@ -9,6 +9,13 @@ Two separate, production-oriented Android applications built with shared, verifi
 | **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing) **and** watch-only companion for the Cold Vault (builds unsigned BTC PSBTs & Solana messages, broadcasts after Cold Vault signs) |
 | **Aegis Cold Vault** | `com.aegis.coldvault` | **NONE** (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` explicitly stripped via `tools:node="remove"` + zero networking dependencies) | Strictly air-gapped offline key generator, dual-encrypted vault, human-readable transaction verifier, and offline QR / file signer |
 
+## What's New in v1.7.1
+
+- **Dual-Mode PayMeGate Support in BOTH Apps (`Aegis Hot Wallet` & `Aegis Cold Vault`)**:
+  - **Public Open-Source Build** (`PAYMEGATE_API_KEY=""`): Any user can paste their own PayMeGate `X-API-Key` once in **Vault → Settings** (Hot Wallet) or **Security** (Cold Vault) to activate live **On-Ramp & Off-Ramp (Sell) In-App WebView** across all 20 live payment methods.
+  - **Built-In Background Build** (`PAYMEGATE_API_KEY="pmg_live_..."` at build time): Automatically runs your own PayMeGate API key in the background with **zero** user API key prompt shown.
+- **No QR codes and no file exports** for On-Ramp / Off-Ramp payments — direct live In-App WebView in both apps, zero Cloud SQL, zero simulation.
+
 ## What's New in v1.7.0
 
 - **Direct In-App PayMeGate On-Ramp & Off-Ramp (Sell) WebView in BOTH Apps** (`Aegis Hot Wallet` & `Aegis Cold Vault`):
