@@ -125,7 +125,7 @@ fun SellOffRampPopup(
     }
     var localError by remember { mutableStateOf<String?>(null) }
 
-    val hasPayMeGateKey = state.settings.payMeGateApiKey.isNotBlank()
+    val serviceReady = state.isPaymentServiceReady
     val selectedMethodObj = liveMethods.firstOrNull { it.key == selectedMethodKey }
     val selectedMethodLabel = if (selectedMethodKey == "*") {
         "All ${methodChoices.size} PayMeGate Methods"
@@ -356,7 +356,7 @@ fun SellOffRampPopup(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (!hasPayMeGateKey) {
+                if (!serviceReady) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -367,18 +367,18 @@ fun SellOffRampPopup(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
-                                text = "PayMeGate API Key Not Set Yet",
+                                text = "SQL Cloud Payment Service Not Connected",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = AegisColors.WarningAmber
                             )
                             Text(
-                                text = "Paste your personal PayMeGate X-API-Key in Vault → Settings (or scan the Key QR from Cold Vault) to create live PayMeGate orders.",
+                                text = "This public build connects to your SQL Cloud Payment Service URL in Vault → Settings so PayMeGate runs in the background without users entering an API key.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AegisColors.TextSecondary
                             )
                             OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-                                Text("Open Settings to Add API Key")
+                                Text("Open SQL Service Settings")
                             }
                         }
                     }
@@ -391,8 +391,8 @@ fun SellOffRampPopup(
                 // Launch Live PayMeGate Order WebView
                 Button(
                     onClick = {
-                        if (!hasPayMeGateKey) {
-                            localError = "Add your PayMeGate API Key in Settings first."
+                        if (!serviceReady) {
+                            localError = "Connect your SQL Cloud Payment Service URL in Settings first."
                             return@Button
                         }
                         val amt = fiatAmountText.trim().toDoubleOrNull()
@@ -427,7 +427,7 @@ fun SellOffRampPopup(
                 }
 
                 Text(
-                    text = "Uses live https://api.paymegate.com/v1/orders with your X-API-Key (zero simulation). Note: PayMeGate's REST API processes all 20 payment methods as hosted orders settling to your configured wallet.",
+                    text = "Runs live PayMeGate orders in the background with SQL persistence (zero simulation, zero user API key required). Note: PayMeGate processes all 20 payment methods as hosted checkout orders.",
                     style = MaterialTheme.typography.labelSmall,
                     color = AegisColors.TextMuted
                 )

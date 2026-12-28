@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: aegis-paymegate-sql-service
+    runtime: docker
+    rootDir: payment-service
+    plan: free
+    healthCheckPath: /v1/health
+    envVars:
+      - key: PAYMEGATE_API_KEY
+        sync: false
+      - key: PAYMENT_SERVICE_TOKEN
+        sync: false
+      - key: SYNC_INTERVAL_MS
+        value: "30000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: aegis-payments-db
+          property: connectionString
+
+databases:
+  - name: aegis-payments-db
+    plan: free
+    databaseName: aegis_payments
+    user: aegis

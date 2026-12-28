@@ -9,6 +9,18 @@ Two separate, production-oriented Android applications built with shared, verifi
 | **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing) **and** watch-only companion for the Cold Vault (builds unsigned BTC PSBTs & Solana messages, broadcasts after Cold Vault signs) |
 | **Aegis Cold Vault** | `com.aegis.coldvault` | **NONE** (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` explicitly stripped via `tools:node="remove"` + zero networking dependencies) | Strictly air-gapped offline key generator, dual-encrypted vault, human-readable transaction verifier, and offline QR / file signer |
 
+## What's New in v1.6.0
+
+- **Google-Free SQL Cloud Payment Service (`payment-service/`)**:
+  - Standalone Node.js 22 backend with real **PostgreSQL** (`DATABASE_URL` — Render, Railway, Fly.io, Supabase, Neon, Docker Postgres, VPS) and automatic **SQLite** SQL fallback — **zero Google Cloud dependencies**, **zero simulation**.
+  - Holds `PAYMEGATE_API_KEY` server-side and runs a continuous **Background Sync Worker** syncing all 20 live PayMeGate payment methods, payout wallets, hosted BTC/SOL pages, and active On-Ramp / Off-Ramp order statuses into normalized SQL tables (`payment_methods`, `payment_orders`, `hosted_pages`, `wallet_payout_config`, `order_status_events`, `background_sync_runs`).
+  - Ready-to-deploy manifests included: `Dockerfile`, `docker-compose.yml` (with Postgres 16), `render.yaml`, `fly.toml`, `railway.json`, plus a live SQL status dashboard at `/`.
+- **Android Background Payment Service + On-Device SQLite SQL DB (`Aegis Hot Wallet`)**:
+  - Added `PayMeGateBackgroundService` (Android background `Service`) + `PaymentSqlDatabase` (SQLite `SQLiteOpenHelper`) that syncs On-Ramp & Off-Ramp orders, live payment methods, and hosted pages automatically in the background.
+  - **Removed all user-facing "Enter / Paste PayMeGate API Key" UI from both Aegis Hot Wallet and Aegis Cold Vault** — users never add an API key.
+  - Supports connecting to your deployed **SQL Cloud Payment Service URL** (via `PAYMENT_SERVICE_URL` at build time or Vault → Settings) with zero secrets in the public APK or public repo.
+- **Aegis Cold Vault** remains strictly air-gapped (**zero `INTERNET` / network permissions**, `CAMERA` only).
+
 ## What's New in v1.5.1
 
 - **Removed all non-working third-party Sell deep links** (the external Transak/MoonPay/Banxa/Ramp Network/Guardarian/Paybis sell URLs from v1.5.0 are gone from both apps).

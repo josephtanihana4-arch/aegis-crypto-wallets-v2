@@ -19,3 +19,17 @@ keystore/
 *.jks
 *.keystore
 .kotlin/
+
+# Payment service secrets, runtime SQLite DBs & dependencies
+.env
+.env.*
+!.env.example
+payment-service/node_modules/
+payment-service/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
+# Private non-public builds (never push to public GitHub)
+private-builds/

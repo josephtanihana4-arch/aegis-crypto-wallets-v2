@@ -388,7 +388,8 @@ fun HotWalletApp(
                         targetAsset = asset,
                         autoSyncBtcAndSol = false,
                         customDescription = "Aegis ${asset.name} PayMeGate Sell / Checkout ($fiatAmt $cur)",
-                        openWebViewImmediately = true
+                        openWebViewImmediately = true,
+                        flowType = "OFFRAMP"
                     )
                 },
                 onOpenSettings = {
@@ -2174,7 +2175,8 @@ private fun VaultSettingsTab(
     var solTreasury by remember(state.settings) { mutableStateOf(state.settings.solTreasuryAddress) }
     var customBtcUrl by remember(state.settings) { mutableStateOf(state.settings.customBtcApiUrl) }
     var customSolUrl by remember(state.settings) { mutableStateOf(state.settings.customSolRpcUrl) }
-    var payMeGateKey by remember(state.settings) { mutableStateOf(state.settings.payMeGateApiKey) }
+    var paymentServiceUrl by remember(state.settings) { mutableStateOf(state.settings.paymentServiceUrl) }
+    var paymentServiceToken by remember(state.settings) { mutableStateOf(state.settings.paymentServiceToken) }
     var payMeGateEmail by remember(state.settings) { mutableStateOf(state.settings.payMeGateCustomerEmail) }
     var revealPin by remember { mutableStateOf("") }
     var confirmWipe by remember { mutableStateOf(false) }
@@ -2222,21 +2224,28 @@ private fun VaultSettingsTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("PayMeGate API Key (paymegate.com)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaPurple)
+                Text("Background Payment Service (SQL)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.SolanaPurple)
                 StatusPill(
-                    text = if (state.settings.payMeGateApiKey.isNotBlank()) "SAVED" else "NOT SET",
-                    color = if (state.settings.payMeGateApiKey.isNotBlank()) AegisColors.SuccessGreen else AegisColors.WarningAmber
+                    text = if (state.isPaymentServiceReady) state.paymentServiceMode else "CONNECT SQL",
+                    color = if (state.isPaymentServiceReady) AegisColors.SuccessGreen else AegisColors.WarningAmber
                 )
             }
             Text(
-                text = "Stored only locally on your phone (zero keys hardcoded in public APK) to call https://api.paymegate.com (X-API-Key). Paste your key below or scan the API Key Sync QR from Aegis Cold Vault → Security.",
+                text = "PayMeGate On-Ramp & Off-Ramp run automatically in the background (zero Google Cloud, zero user API key required). On-device SQLite SQL stores ${state.paymentSqlSummary.methodsCount} methods, ${state.paymentSqlSummary.onRampOrdersCount} On-Ramp orders, and ${state.paymentSqlSummary.offRampOrdersCount} Off-Ramp orders.",
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
             OutlinedTextField(
-                value = payMeGateKey,
-                onValueChange = { payMeGateKey = it },
-                label = { Text("PayMeGate X-API-Key (pmg_live_...)") },
+                value = paymentServiceUrl,
+                onValueChange = { paymentServiceUrl = it },
+                label = { Text("SQL Cloud Payment Service URL (Render/Railway/Fly/VPS)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = paymentServiceToken,
+                onValueChange = { paymentServiceToken = it },
+                label = { Text("Optional Service Access Token (if configured on server)") },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -2249,32 +2258,23 @@ private fun VaultSettingsTab(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        onSaveSettings(
-                            HotWalletSettings(
-                                btcTreasuryAddress = btcTreasury,
-                                solTreasuryAddress = solTreasury,
-                                customBtcApiUrl = customBtcUrl,
-                                customSolRpcUrl = customSolUrl,
-                                payMeGateApiKey = payMeGateKey,
-                                payMeGateCustomerEmail = payMeGateEmail
-                            )
+            Button(
+                onClick = {
+                    onSaveSettings(
+                        HotWalletSettings(
+                            btcTreasuryAddress = btcTreasury,
+                            solTreasuryAddress = solTreasury,
+                            customBtcApiUrl = customBtcUrl,
+                            customSolRpcUrl = customSolUrl,
+                            paymentServiceUrl = paymentServiceUrl,
+                            paymentServiceToken = paymentServiceToken,
+                            payMeGateCustomerEmail = payMeGateEmail
                         )
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = AegisColors.SolanaPurple, contentColor = Color.White)
-                ) { Text("Save API Key") }
-                OutlinedButton(
-                    onClick = onScanPayMeGateKeyQr,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Scan Key QR")
-                }
-            }
+                    )
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = AegisColors.SolanaPurple, contentColor = Color.White)
+            ) { Text("Save Payment Service Settings") }
         }
     }
 
@@ -2324,7 +2324,8 @@ private fun VaultSettingsTab(
                             solTreasuryAddress = solTreasury,
                             customBtcApiUrl = customBtcUrl,
                             customSolRpcUrl = customSolUrl,
-                            payMeGateApiKey = payMeGateKey,
+                            paymentServiceUrl = paymentServiceUrl,
+                            paymentServiceToken = paymentServiceToken,
                             payMeGateCustomerEmail = payMeGateEmail
                         )
                     )

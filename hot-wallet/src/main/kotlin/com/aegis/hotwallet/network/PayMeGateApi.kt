@@ -20,6 +20,23 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+data class PayMeGateTransportConfig(
+    val serviceBaseUrl: String = "",
+    val serviceToken: String = "",
+    val apiKey: String = ""
+) {
+    val cleanServiceUrl: String get() = serviceBaseUrl.trim().trimEnd('/')
+    val cleanApiKey: String get() = apiKey.trim()
+    val usesCloudService: Boolean get() = cleanServiceUrl.startsWith("https://") || cleanServiceUrl.startsWith("http://")
+    val isReady: Boolean get() = usesCloudService || cleanApiKey.isNotEmpty()
+    val modeLabel: String
+        get() = when {
+            usesCloudService -> "SQL CLOUD SERVICE"
+            cleanApiKey.isNotEmpty() -> "BACKGROUND LIVE API"
+            else -> "NOT CONFIGURED"
+        }
+}
+
 @Serializable
 data class PayMeGatePaymentMethod(
     val key: String,
@@ -84,9 +101,9 @@ data class PayMeGateProductPage(
 )
 
 /**
- * Real PayMeGate Merchant, Fiat On-Ramp & Hosted BTC/SOL Payment Page REST API v1 client
- * (https://api.paymegate.com).
- * Zero simulation: calls live OpenAPI 3.1.1 endpoints with X-API-Key authentication.
+ * Real PayMeGate Merchant, Fiat On-Ramp, Off-Ramp & Hosted BTC/SOL Payment Page REST API v1 client.
+ * Zero simulation: routes either through the standalone Google-free SQL Cloud Payment Service
+ * (holding PAYMEGATE_API_KEY server-side) or directly to https://api.paymegate.com in the background.
  */
 class PayMeGateApi(
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -94,36 +111,34 @@ class PayMeGateApi(
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 ) {
-    private val baseUrl = "https://api.paymegate.com"
+    private val directBaseUrl = "https://api.paymegate.com"
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun checkHealth(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun checkHealth(auth: PayMeGateTransportConfig): Boolean = withContext(Dispatchers.IO) {
+        val targetBase = if (auth.usesCloudService) auth.cleanServiceUrl else directBaseUrl
         val req = Request.Builder()
-            .url("$baseUrl/v1/health")
+            .url("$targetBase/v1/health")
             .header("Accept", "application/json")
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
-            resp.isSuccessful && (resp.body?.string()?.contains("\"ok\"") == true)
+            val body = resp.body?.string().orEmpty()
+            resp.isSuccessful && (body.contains("\"ok\"") || body.contains("\"paymegateLive\":true"))
         }
     }
 
-    suspend fun getWalletConfig(apiKey: String): PayMeGateWalletConfig = withContext(Dispatchers.IO) {
-        val data = executeRequest(apiKey, "GET", "/v1/wallet", null)
+    suspend fun getWalletConfig(auth: PayMeGateTransportConfig): PayMeGateWalletConfig = withContext(Dispatchers.IO) {
+        val data = executeRequest(auth, "GET", "/v1/wallet", null)
         parseWalletConfig(data)
     }
 
-    /**
-     * Syncs this wallet's real Bitcoin Mainnet and Solana Mainnet addresses to PayMeGate
-     * via PUT /v1/wallet while preserving any existing EVM / other configured payout addresses.
-     */
     suspend fun syncBtcAndSolWallets(
-        apiKey: String,
+        auth: PayMeGateTransportConfig,
         btcAddress: String?,
         solanaAddress: String?
     ): PayMeGateWalletConfig = withContext(Dispatchers.IO) {
-        val existingRaw = executeRequest(apiKey, "GET", "/v1/wallet", null)
+        val existingRaw = executeRequest(auth, "GET", "/v1/wallet", null)
         val existingCrypto = existingRaw["cryptoWallets"]?.jsonObject
 
         val cryptoWalletsJson = buildJsonObject {
@@ -140,52 +155,41 @@ class PayMeGateApi(
             put("cryptoWallets", cryptoWalletsJson)
         }.toString()
 
-        val updated = executeRequest(apiKey, "PUT", "/v1/wallet", body)
+        val updated = executeRequest(auth, "PUT", "/v1/wallet", body)
         parseWalletConfig(updated)
     }
 
-    /**
-     * Fetches live active fiat-to-crypto on-ramp providers (Stripe, Coinbase Pay, Apple Pay,
-     * Google Pay, PayPal, Cash App, Venmo, Credit Card, Transak, Topper, Banxa, Revolut)
-     * plus Crypto checkout from GET /v1/payment-methods.
-     */
-    suspend fun listPaymentMethods(apiKey: String, forceFetch: Boolean = false): List<PayMeGatePaymentMethod> =
-        withContext(Dispatchers.IO) {
-            val path = if (forceFetch) "/v1/payment-methods?forceFetch=true" else "/v1/payment-methods"
-            val data = executeRequest(apiKey, "GET", path, null)
-            val arr = data["paymentMethods"]?.jsonArray ?: return@withContext emptyList()
-            arr.mapNotNull { el ->
-                val obj = el.jsonObject
-                val key = obj["key"]?.jsonPrimitive?.content ?: return@mapNotNull null
-                PayMeGatePaymentMethod(
-                    key = key,
-                    displayName = obj["displayName"]?.jsonPrimitive?.content ?: key,
-                    minimumAmount = obj["minimumAmount"]?.jsonPrimitive?.content ?: "2.00",
-                    minimumCurrency = obj["minimumCurrency"]?.jsonPrimitive?.content ?: "USD",
-                    fees = obj["fees"]?.jsonPrimitive?.content ?: "",
-                    status = obj["status"]?.jsonPrimitive?.content ?: "AVAILABLE"
-                )
-            }
+    suspend fun listPaymentMethods(
+        auth: PayMeGateTransportConfig,
+        forceFetch: Boolean = false
+    ): List<PayMeGatePaymentMethod> = withContext(Dispatchers.IO) {
+        val path = if (forceFetch) "/v1/payment-methods?forceFetch=true" else "/v1/payment-methods"
+        val data = executeRequest(auth, "GET", path, null)
+        val arr = data["paymentMethods"]?.jsonArray ?: return@withContext emptyList()
+        arr.mapNotNull { el ->
+            val obj = el.jsonObject
+            val key = obj["key"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            PayMeGatePaymentMethod(
+                key = key,
+                displayName = obj["displayName"]?.jsonPrimitive?.content ?: key,
+                minimumAmount = obj["minimumAmount"]?.jsonPrimitive?.content ?: "2.00",
+                minimumCurrency = obj["minimumCurrency"]?.jsonPrimitive?.content ?: "USD",
+                fees = obj["fees"]?.jsonPrimitive?.content ?: "",
+                status = obj["status"]?.jsonPrimitive?.content ?: "AVAILABLE"
+            )
         }
+    }
 
-    /**
-     * Lists reusable hosted PayMeGate Payment Pages (GET /v1/products).
-     */
-    suspend fun listProductPages(apiKey: String): List<PayMeGateProductPage> = withContext(Dispatchers.IO) {
-        val data = executeRequest(apiKey, "GET", "/v1/products", null)
+    suspend fun listProductPages(auth: PayMeGateTransportConfig): List<PayMeGateProductPage> = withContext(Dispatchers.IO) {
+        val data = executeRequest(auth, "GET", "/v1/products", null)
         val items = data["items"]?.jsonArray ?: return@withContext emptyList()
         items.mapNotNull { el ->
             runCatching { parseProductPage(el.jsonObject) }.getOrNull()
         }
     }
 
-    /**
-     * Creates a real permanent hosted PayMeGate Payment Page (POST /v1/products)
-     * at https://www.paymegate.com/checkout/{productUUID} for Solana (SOL), Bitcoin (BTC),
-     * and/or Fiat On-Ramp payment methods.
-     */
     suspend fun createProductPage(
-        apiKey: String,
+        auth: PayMeGateTransportConfig,
         name: String,
         description: String?,
         amountDecimal: String,
@@ -227,29 +231,22 @@ class PayMeGateApi(
             })
         }.toString()
 
-        val data = executeRequest(apiKey, "POST", "/v1/products", body)
+        val data = executeRequest(auth, "POST", "/v1/products", body)
         parseProductPage(data)
     }
 
-    /**
-     * Toggles a hosted PayMeGate Payment Page active/paused (PATCH /v1/products/{productUUID}).
-     */
     suspend fun setProductPageActive(
-        apiKey: String,
+        auth: PayMeGateTransportConfig,
         productUUID: String,
         active: Boolean
     ): PayMeGateProductPage = withContext(Dispatchers.IO) {
         val body = buildJsonObject { put("active", active) }.toString()
-        val data = executeRequest(apiKey, "PATCH", "/v1/products/${productUUID.trim()}", body)
+        val data = executeRequest(auth, "PATCH", "/v1/products/${productUUID.trim()}", body)
         parseProductPage(data)
     }
 
-    /**
-     * Creates a real live PayMeGate On-Ramp or Crypto Payment order (POST /v1/orders)
-     * and returns the live hosted checkoutUrl, directPaymentLink, and orderUUID.
-     */
     suspend fun createOnRampOrder(
-        apiKey: String,
+        auth: PayMeGateTransportConfig,
         amountDecimal: String,
         currency: String,
         paymentMethodsKeys: List<String>,
@@ -257,7 +254,8 @@ class PayMeGateApi(
         customerFullName: String?,
         targetAsset: String,
         targetAddress: String,
-        description: String? = null
+        description: String? = null,
+        flowType: String = "ONRAMP"
     ): PayMeGateOrderRecord = withContext(Dispatchers.IO) {
         val cleanAmount = normalizeAmount(amountDecimal)
         val cleanCurrency = normalizeCurrency(currency)
@@ -266,8 +264,8 @@ class PayMeGateApi(
             "Enter a valid email address for the checkout receipt"
         }
         val cleanKeys = normalizeMethodKeys(paymentMethodsKeys)
+        val extId = "aegis_${flowType.lowercase()}_${targetAsset.lowercase().replace("+", "_")}_${System.currentTimeMillis() / 1000}"
 
-        val extId = "aegis_${targetAsset.lowercase().replace("+", "_")}_${System.currentTimeMillis() / 1000}"
         val body = buildJsonObject {
             put("externalId", extId)
             put("amount", cleanAmount)
@@ -288,32 +286,46 @@ class PayMeGateApi(
             )
             put("metadata", buildJsonObject {
                 put("source", "AegisHotWallet")
+                put("flowType", flowType.uppercase())
                 put("targetAsset", targetAsset)
                 put("targetAddress", targetAddress)
             })
+            if (auth.usesCloudService) {
+                put("flowType", flowType.uppercase())
+                put("targetAsset", targetAsset)
+                put("targetAddress", targetAddress)
+            }
         }.toString()
 
-        val data = executeRequest(apiKey, "POST", "/v1/orders", body)
+        val path = if (auth.usesCloudService && flowType.equals("OFFRAMP", ignoreCase = true)) {
+            "/api/v1/orders/offramp"
+        } else if (auth.usesCloudService) {
+            "/api/v1/orders/onramp"
+        } else {
+            "/v1/orders"
+        }
+
+        val data = executeRequest(auth, "POST", path, body)
         parseOrder(data, targetAsset, targetAddress)
     }
 
     suspend fun getOrder(
-        apiKey: String,
+        auth: PayMeGateTransportConfig,
         orderUUID: String,
         fallbackAsset: String = "",
         fallbackAddress: String = ""
     ): PayMeGateOrderRecord = withContext(Dispatchers.IO) {
-        val data = executeRequest(apiKey, "GET", "/v1/orders/${orderUUID.trim()}", null)
+        val data = executeRequest(auth, "GET", "/v1/orders/${orderUUID.trim()}", null)
         parseOrder(data, fallbackAsset, fallbackAddress)
     }
 
     suspend fun cancelOrder(
-        apiKey: String,
+        auth: PayMeGateTransportConfig,
         orderUUID: String,
         reason: String = "Cancelled in Aegis Wallet"
     ): PayMeGateOrderRecord = withContext(Dispatchers.IO) {
         val body = buildJsonObject { put("reason", reason) }.toString()
-        val data = executeRequest(apiKey, "POST", "/v1/orders/${orderUUID.trim()}/cancel", body)
+        val data = executeRequest(auth, "POST", "/v1/orders/${orderUUID.trim()}/cancel", body)
         val orderObj = (data["order"] as? JsonObject) ?: data
         parseOrder(orderObj, "", "")
     }
@@ -338,16 +350,29 @@ class PayMeGateApi(
         return if ("*" in cleaned) listOf("*") else cleaned
     }
 
-    private fun executeRequest(apiKey: String, method: String, path: String, jsonBody: String?): JsonObject {
-        val cleanKey = apiKey.trim()
-        require(cleanKey.isNotEmpty()) {
-            "PayMeGate API key is not set. Add your X-API-Key in Vault → Settings."
+    private fun executeRequest(
+        auth: PayMeGateTransportConfig,
+        method: String,
+        path: String,
+        jsonBody: String?
+    ): JsonObject {
+        require(auth.isReady) {
+            "Background Payment Service is not connected yet. Configure your SQL Cloud Payment Service URL in Vault → Settings or use a pre-configured build."
         }
+        val targetBase = if (auth.usesCloudService) auth.cleanServiceUrl else directBaseUrl
         val builder = Request.Builder()
-            .url("$baseUrl$path")
-            .header("X-API-Key", cleanKey)
+            .url("$targetBase$path")
             .header("Accept", "application/json")
-            .header("User-Agent", "AegisHotWallet/1.3")
+            .header("User-Agent", "AegisHotWallet/1.6")
+
+        if (auth.usesCloudService) {
+            val token = auth.serviceToken.trim()
+            if (token.isNotEmpty()) {
+                builder.header("X-Aegis-Service-Token", token)
+            }
+        } else {
+            builder.header("X-API-Key", auth.cleanApiKey)
+        }
 
         when (method) {
             "GET" -> builder.get()
@@ -364,10 +389,10 @@ class PayMeGateApi(
                 val errMsg = root?.get("error")?.jsonObject?.get("message")?.jsonPrimitive?.content
                     ?: root?.get("message")?.jsonPrimitive?.content
                     ?: raw.take(280)
-                throw IOException("PayMeGate API HTTP ${resp.code}: $errMsg")
+                throw IOException("Payment Service HTTP ${resp.code}: $errMsg")
             }
             val data = root?.get("data")?.jsonObject
-                ?: throw IOException("Unexpected PayMeGate response: ${raw.take(200)}")
+                ?: throw IOException("Unexpected Payment Service response: ${raw.take(200)}")
             return data
         }
     }
@@ -395,10 +420,10 @@ class PayMeGateApi(
             return if (el.toString() == "null") "" else runCatching { el.jsonPrimitive.content }.getOrDefault("")
         }
         val tpl = data["orderTemplate"] as? JsonObject
-        val keys = tpl?.get("paymentMethodsKeys")?.jsonArray
+        val keys = (tpl?.get("paymentMethodsKeys") ?: data["paymentMethodsKeys"])?.jsonArray
             ?.mapNotNull { runCatching { it.jsonPrimitive.content }.getOrNull() }
             .orEmpty()
-        val meta = tpl?.get("metadata") as? JsonObject
+        val meta = (tpl?.get("metadata") ?: data["metadata"]) as? JsonObject
         val networks = str(meta, "acceptedNetworks")
         return PayMeGateProductPage(
             productUUID = str(data, "productUUID"),
@@ -407,8 +432,8 @@ class PayMeGateApi(
             checkoutUrl = str(data, "checkoutUrl"),
             active = data["active"]?.jsonPrimitive?.booleanOrNull ?: true,
             allowPriceOverride = data["allowPriceOverride"]?.jsonPrimitive?.booleanOrNull ?: true,
-            amount = str(tpl, "amount"),
-            currency = str(tpl, "currency"),
+            amount = str(tpl, "amount").ifBlank { str(data, "amount") },
+            currency = str(tpl, "currency").ifBlank { str(data, "currency") },
             paymentMethodsKeys = keys,
             acceptedNetworks = networks,
             createdAt = str(data, "createdAt"),
@@ -443,8 +468,8 @@ class PayMeGateApi(
             netAmount = str("netAmount"),
             transactionRef = str("transactionRef"),
             customerEmail = str("customerEmail"),
-            targetAsset = metaAsset ?: fallbackAsset,
-            targetAddress = metaAddr ?: fallbackAddress,
+            targetAsset = metaAsset ?: str("targetAsset").ifBlank { fallbackAsset },
+            targetAddress = metaAddr ?: str("targetAddress").ifBlank { fallbackAddress },
             createdAt = str("createdAt"),
             expiresAt = str("expiresAt")
         )

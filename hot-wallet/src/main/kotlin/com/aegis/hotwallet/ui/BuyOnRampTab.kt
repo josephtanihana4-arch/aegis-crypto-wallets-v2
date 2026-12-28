@@ -103,13 +103,13 @@ fun BuyOnRampTab(
     onOpenSettings: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
-    val hasApiKey = state.settings.payMeGateApiKey.isNotBlank()
+    val serviceReady = state.isPaymentServiceReady
     val fiatMethods = state.fiatOnRampMethods
     val btcConfigured = !state.payMeGateWallet?.btcWallet.isNullOrBlank()
     val solConfigured = !state.payMeGateWallet?.solanaWallet.isNullOrBlank()
 
-    LaunchedEffect(hasApiKey) {
-        if (hasApiKey && state.payMeGateMethods.isEmpty() && !state.isLoadingPayMeGate) {
+    LaunchedEffect(serviceReady) {
+        if (serviceReady && state.payMeGateMethods.isEmpty() && !state.isLoadingPayMeGate) {
             onRefreshPayMeGate(false)
         }
     }
@@ -130,19 +130,19 @@ fun BuyOnRampTab(
                         color = AegisColors.TextPrimary
                     )
                     Text(
-                        text = "PayMeGate Fiat/Crypto On-Ramp WebView + Live Off-Ramp Sell WebView + Hosted BTC/SOL Pages",
+                        text = "Background PayMeGate Payment Service + SQL Persistence • Live WebView Checkout",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.TextSecondary
                     )
                 }
                 IconButton(
                     onClick = { onRefreshPayMeGate(true) },
-                    enabled = hasApiKey && !state.isLoadingPayMeGate
+                    enabled = serviceReady && !state.isLoadingPayMeGate
                 ) {
                     if (state.isLoadingPayMeGate) {
                         CircularProgressIndicator(modifier = Modifier.height(18.dp).width(18.dp), strokeWidth = 2.dp)
                     } else {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh PayMeGate", tint = AegisColors.SolanaMint)
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh Payment Service", tint = AegisColors.SolanaMint)
                     }
                 }
             }
@@ -150,37 +150,36 @@ fun BuyOnRampTab(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusPill(
                     text = when {
-                        !hasApiKey -> "PAYMEGATE KEY NEEDED"
-                        state.payMeGateHealthy == true -> "API LIVE (v1)"
-                        state.payMeGateHealthy == false -> "OFFLINE"
-                        else -> "CONNECTING..."
+                        !serviceReady -> "CONNECT SQL SERVICE"
+                        state.payMeGateHealthy == true -> "BG SERVICE LIVE"
+                        state.payMeGateHealthy == false -> "RECONNECTING"
+                        else -> "SYNCING..."
                     },
                     color = when {
-                        !hasApiKey -> AegisColors.WarningAmber
+                        !serviceReady -> AegisColors.WarningAmber
                         state.payMeGateHealthy == true -> AegisColors.SuccessGreen
                         state.payMeGateHealthy == false -> AegisColors.DangerRed
                         else -> AegisColors.WarningAmber
                     }
                 )
                 val totalLiveCount = state.payMeGateMethods.size.takeIf { it > 0 } ?: PAYMEGATE_20_LIVE_METHODS.size
-                StatusPill("$totalLiveCount PAYMEGATE METHODS", AegisColors.BitcoinOrange)
-                if (hasApiKey) {
-                    StatusPill("${fiatMethods.size} FIAT + CRYPTO", AegisColors.SolanaMint)
-                }
+                StatusPill("$totalLiveCount METHODS", AegisColors.BitcoinOrange)
+                val sql = state.paymentSqlSummary
+                StatusPill("SQL: ${sql.onRampOrdersCount}B / ${sql.offRampOrdersCount}S", AegisColors.SolanaMint)
             }
 
-            if (!hasApiKey) {
+            if (!serviceReady) {
                 Text(
-                    text = "Paste your live PayMeGate X-API-Key in Vault → Settings (or scan a Cold Vault API Key QR below) to activate all 20 live PayMeGate payment methods, WebView checkout & BTC/SOL Pages.",
+                    text = "This public build does not embed private keys. Connect your SQL Cloud Payment Service URL in Vault → Settings (or install your direct live build) to run PayMeGate automatically in the background.",
                     style = MaterialTheme.typography.bodySmall,
                     color = AegisColors.WarningAmber
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = onOpenSettings, modifier = Modifier.weight(1.1f)) {
-                        Text("Set API Key", style = MaterialTheme.typography.labelSmall)
+                        Text("SQL Service Settings", style = MaterialTheme.typography.labelSmall)
                     }
                     OutlinedButton(onClick = onScanColdOnRampQr, modifier = Modifier.weight(1f)) {
-                        Text("Scan Key / Ramp QR", style = MaterialTheme.typography.labelSmall)
+                        Text("Scan Cold Ramp QR", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }
@@ -232,7 +231,7 @@ fun BuyOnRampTab(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
-                        if (hasApiKey) onOpenPaymentChoicePopup(null) else onOpenSettings()
+                        if (serviceReady) onOpenPaymentChoicePopup(null) else onOpenSettings()
                     },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
@@ -262,11 +261,11 @@ fun BuyOnRampTab(
             ) {
                 Icon(Icons.Default.QrCodeScanner, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Scan Cold Vault Buy / Sell / API Key QR")
+                Text("Scan Cold Vault Buy / Sell QR")
             }
 
             // Missing BTC or SOL Payout Wallet Alert on PayMeGate
-            if (hasApiKey && state.payMeGateWallet != null && (!btcConfigured || !solConfigured)) {
+            if (serviceReady && state.payMeGateWallet != null && (!btcConfigured || !solConfigured)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -335,11 +334,11 @@ fun BuyOnRampTab(
 
     when (activeSubTab) {
         BuySubTab.ON_RAMP_SERVICES -> {
-            if (!hasApiKey) {
+            if (!serviceReady) {
                 SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("PayMeGate API Key Required for On-Ramp", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
-                        Text("Add your personal PayMeGate X-API-Key in Vault → Settings (stored locally only) to load your 19 live Fiat On-Ramp providers & Crypto Payment WebView.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Text("Connect SQL Cloud Payment Service", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
+                        Text("PayMeGate runs automatically in the background without asking users for an API key. Point Vault → Settings to your deployed SQL Cloud Payment Service URL (Render, Railway, Fly.io, or Docker + Postgres).", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
                         Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open Vault → Settings") }
                     }
                 }
@@ -363,18 +362,18 @@ fun BuyOnRampTab(
         BuySubTab.OFF_RAMP_SELL -> {
             OffRampSellSection(
                 state = state,
-                hasApiKey = hasApiKey,
+                serviceReady = serviceReady,
                 onOpenSellOffRampPopup = onOpenSellOffRampPopup,
                 onScanColdOnRampQr = onScanColdOnRampQr,
                 onOpenSettings = onOpenSettings
             )
         }
         BuySubTab.PAYMENT_PAGES -> {
-            if (!hasApiKey) {
+            if (!serviceReady) {
                 SectionCard(borderColor = AegisColors.WarningAmber.copy(alpha = 0.6f)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("PayMeGate API Key Required for Hosted Pages", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
-                        Text("Add your personal PayMeGate X-API-Key in Vault → Settings to create & manage live Hosted BTC & SOL Payment Pages.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
+                        Text("Connect SQL Cloud Payment Service", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = AegisColors.WarningAmber)
+                        Text("Configure your SQL Cloud Payment Service URL in Vault → Settings to create & manage live Hosted BTC & SOL Payment Pages in the background.", style = MaterialTheme.typography.bodySmall, color = AegisColors.TextSecondary)
                         Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("Open Vault → Settings") }
                     }
                 }
@@ -1196,7 +1195,7 @@ private fun OnRampServiceCard(
 @Composable
 private fun OffRampSellSection(
     state: HotWalletUiState,
-    hasApiKey: Boolean,
+    serviceReady: Boolean,
     onOpenSellOffRampPopup: (String?) -> Unit,
     onScanColdOnRampQr: () -> Unit,
     onOpenSettings: () -> Unit
@@ -1234,7 +1233,7 @@ private fun OffRampSellSection(
                         color = AegisColors.BitcoinOrange
                     )
                     Text(
-                        text = "All ${displayMethods.size} live providers verified from GET api.paymegate.com/v1/payment-methods. Tap any method to create a real PayMeGate order and open its live in-app WebView.",
+                        text = "All ${displayMethods.size} live providers run automatically via the Background Payment Service + SQL database (zero simulation, no user API key required). Tap any method to launch the live PayMeGate WebView.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.TextSecondary
                     )
@@ -1260,7 +1259,7 @@ private fun OffRampSellSection(
                 }
             }
 
-            if (hasApiKey) {
+            if (serviceReady) {
                 Button(
                     onClick = { onOpenSellOffRampPopup("*") },
                     modifier = Modifier.fillMaxWidth(),
@@ -1273,7 +1272,7 @@ private fun OffRampSellSection(
                 }
             } else {
                 OutlinedButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
-                    Text("Add PayMeGate X-API-Key in Vault → Settings")
+                    Text("Connect SQL Payment Service in Vault → Settings")
                 }
             }
         }

@@ -1133,7 +1133,7 @@ private fun ColdSecurityTab(
         }
     }
 
-    // Local Offline PayMeGate API Key Vault (stored only on this device; optional QR sync to Hot Wallet)
+    // Offline Checkout Receipt Email Preference (zero internet access; no API key required on phone)
     SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -1141,62 +1141,29 @@ private fun ColdSecurityTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("PayMeGate API Key (Offline Vault)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
+                Text("Checkout Receipt Email (Offline)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AegisColors.TextPrimary)
                 StatusPill(
-                    text = if (state.payMeGatePrefs.apiKey.isNotBlank()) "SAVED" else "NOT SET",
-                    color = if (state.payMeGatePrefs.apiKey.isNotBlank()) AegisColors.SuccessGreen else AegisColors.WarningAmber
+                    text = if (state.payMeGatePrefs.receiptEmail.isNotBlank()) "SAVED" else "OPTIONAL",
+                    color = if (state.payMeGatePrefs.receiptEmail.isNotBlank()) AegisColors.SuccessGreen else AegisColors.ColdCyan
                 )
             }
             Text(
-                text = "Store your PayMeGate X-API-Key locally offline inside Cold Vault (zero internet access). You can display a screenshot-blocked sync QR to transfer it to Aegis Hot Wallet when needed.",
+                text = "PayMeGate runs automatically in the background via Aegis Payment Service — no API key setup is required on your phone. Optionally save a default receipt email for offline Buy/Sell QRs.",
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
             OutlinedTextField(
-                value = pmgApiKey,
-                onValueChange = { pmgApiKey = it },
-                label = { Text("PayMeGate X-API-Key (pmg_live_...)") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
                 value = pmgEmail,
                 onValueChange = { pmgEmail = it },
-                label = { Text("Default PayMeGate Receipt Email (optional)") },
+                label = { Text("Default Checkout Receipt Email (optional)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { onSavePayMeGatePrefs(pmgApiKey, pmgEmail) },
-                    modifier = Modifier.weight(1.2f)
-                ) { Text("Save API Key") }
-                if (state.payMeGatePrefs.apiKey.isNotBlank()) {
-                    OutlinedButton(
-                        onClick = { showApiKeyQr = !showApiKeyQr },
-                        modifier = Modifier.weight(1f)
-                    ) { Text(if (showApiKeyQr) "Hide QR" else "Sync QR") }
-                }
-            }
-            if (showApiKeyQr && state.payMeGatePrefs.apiKey.isNotBlank()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Scan in Aegis Hot Wallet → Vault → Settings (or Ramp Scanner)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AegisColors.WarningAmber
-                    )
-                    StaticQrImage(content = "AEGIS-PMGKEY:${state.payMeGatePrefs.apiKey.trim()}")
-                    OutlinedButton(onClick = { copyColdAddress(ctx, "PayMeGate API Key", state.payMeGatePrefs.apiKey) }) {
-                        Text("Copy API Key")
-                    }
-                }
-            }
+            Button(
+                onClick = { onSavePayMeGatePrefs("", pmgEmail) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Save Receipt Email") }
         }
     }
 

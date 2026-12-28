@@ -1,0 +1,17 @@
+{
+  "name": "aegis-paymegate-sql-service",
+  "version": "1.6.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone Google-free SQL Cloud Payment Service for Aegis Crypto Wallets (PayMeGate live On-Ramp & Off-Ramp background worker + PostgreSQL/SQLite persistence)",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}
