@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "513893280002-ogsq04lvkitdt4tm0skbinmpbfk44har.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aegis.coldvault",
+            "certificate_hash": "f2972eab1bb1f1a78859236ba4ccc13de6b38059"
+          }
+        },
+        {
           "client_id": "513893280002-pav509e1ql097rulu1h3boigrhpojfg8.apps.googleusercontent.com",
           "client_type": 3
         }
