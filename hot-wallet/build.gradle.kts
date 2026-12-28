@@ -13,13 +13,14 @@ android {
         applicationId = "com.aegis.hotwallet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "1.9.0"
+        versionCode = 15
+        versionName = "1.9.1"
 
         val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
-        val defaultRelayUrl = (System.getenv("PAYMEGATE_RELAY_URL") ?: "")
+        val defaultRelayUrl = (System.getenv("PAYMEGATE_RELAY_URL")
+            ?: "https://aegis-paymegate-relay.aegis-wallet-relay.workers.dev")
             .trim()
             .trimEnd('/')
             .replace("\\", "\\\\")

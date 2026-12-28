@@ -9,6 +9,13 @@ Two separate, production-oriented Android applications built with shared, verifi
 | **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing), live Mempool/Solana scanner, live PayMeGate On-Ramp & Off-Ramp (Sell) In-App WebView (20 live methods), **and** watch-only companion for Cold Vault |
 | **Aegis Cold Vault** | `com.aegis.coldvault` | `INTERNET`, `ACCESS_NETWORK_STATE` (PayMeGate On-Ramp/Off-Ramp WebView only), `CAMERA` | Dual-encrypted offline key generator, human-readable PSBT/Solana verifier & offline signer, plus direct in-app PayMeGate On-Ramp & Off-Ramp (Sell) WebView |
 
+## What's New in v1.9.1
+
+- **Live Cloudflare Worker Relay Built Into Public APKs (`RELAY LIVE` Zero-Setup Mode)**:
+  - Both Public APKs (`AegisHotWallet.apk` & `AegisColdVault.apk`) now connect automatically out-of-the-box to the live stateless Cloudflare Worker relay at `https://aegis-paymegate-relay.aegis-wallet-relay.workers.dev` (**zero user API key prompt, zero embedded secrets in the public APK, zero Cloud SQL, zero simulation**).
+  - The relay holds `PAYMEGATE_API_KEY` as an encrypted Cloudflare Worker secret and permanently blocks `PUT /v1/wallet` (HTTP 403) to protect payout addresses.
+  - Private Live APKs (`v1.9.1-private`) continue to embed the merchant key directly for `PRIVATE LIVE` direct mode.
+
 ## What's New in v1.9.0
 
 - **All 3 Zero-Secret-Leak PayMeGate Deployment Options Supported Together**:
