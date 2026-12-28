@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -170,6 +171,19 @@ fun PayMeGateWebCheckoutOverlay(
                         )
                     }
                 }
+                IconButton(onClick = {
+                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                    webViewRef?.let { wv ->
+                        wv.clearFocus()
+                        imm?.hideSoftInputFromWindow(wv.windowToken, 0)
+                    }
+                }) {
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.Default.KeyboardHide,
+                        contentDescription = "Hide Keyboard",
+                        tint = AegisColors.BitcoinOrange
+                    )
+                }
                 IconButton(onClick = { webViewRef?.reload() }) {
                     Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = AegisColors.TextSecondary)
                 }
@@ -288,6 +302,19 @@ fun PayMeGateWebCheckoutOverlay(
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 isLoading = false
                                 if (!url.isNullOrBlank()) currentUrl = url
+                                // Ensure MoonPay / ChangeNOW / PayMeGate cards are always vertically scrollable on sideways tablets & when keyboard is open
+                                view?.evaluateJavascript(
+                                    """
+                                    (function(){
+                                      if(document.getElementById('aegis-scroll-fix')) return;
+                                      var s = document.createElement('style');
+                                      s.id = 'aegis-scroll-fix';
+                                      s.textContent = 'html,body,#root,#__next{overflow-y:auto!important;height:auto!important;min-height:100%!important;-webkit-overflow-scrolling:touch!important;}';
+                                      (document.head||document.documentElement).appendChild(s);
+                                    })();
+                                    """.trimIndent(),
+                                    null
+                                )
                             }
 
                             override fun shouldOverrideUrlLoading(
