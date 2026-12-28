@@ -1,13 +1,21 @@
+<p align="center">
+  <img src="docs/aegis-logo.png" alt="Aegis Crypto Wallets Logo" width="140" />
+</p>
+
 # Aegis Crypto Wallets — Separate Hot Wallet & Air-Gapped Cold Vault APKs
 
-Two separate, production-oriented Android applications built with shared, verified real-blockchain cryptography (zero simulation) for **Bitcoin Mainnet (BIP-84 Native SegWit)** and **Solana Mainnet-Beta (SLIP-0010 Ed25519)**.
+Two separate, production-oriented Android applications built with shared, verified real-blockchain cryptography (zero simulation) for **Bitcoin Mainnet (BIP-84 Native SegWit)** and **Solana Mainnet-Beta (SLIP-0010 Ed25519)**, plus the **`multichain-crypto-wallet`** multi-chain receive/send module (`multichain-wallet/`).
+
+### Direct APK Downloads
+- **[AegisHotWallet.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets/raw/v1.17.0/releases/AegisHotWallet.apk)** — Online Mainnet Hot Wallet + PayMeGate (20 live methods) + ChangeNOW + Blockchain.com Explorer
+- **[AegisColdVault.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets/raw/v1.17.0/releases/AegisColdVault.apk)** — Air-Gapped Cold Vault + Offline Signer + PayMeGate & ChangeNOW Pay Terminals
 
 ## Separate Android Applications (Two Independent APKs)
 
 | App | Package ID | Network Permission | Role |
 |---|---|---|---|
-| **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing), live Mempool/Solana scanner, live PayMeGate On-Ramp & Off-Ramp (Sell) In-App WebView (20 live methods), **and** watch-only companion for Cold Vault |
-| **Aegis Cold Vault** | `com.aegis.coldvault` | `INTERNET`, `ACCESS_NETWORK_STATE` (PayMeGate On-Ramp/Off-Ramp WebView only), `CAMERA` | Dual-encrypted offline key generator, human-readable PSBT/Solana verifier & offline signer, plus direct in-app PayMeGate On-Ramp / Off-Ramp pay terminal WebView |
+| **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing), live Blockchain.com Explorer, live PayMeGate (20 methods + official logos) & ChangeNOW On-Ramp/Off-Ramp, **and** watch-only companion for Cold Vault |
+| **Aegis Cold Vault** | `com.aegis.coldvault` | `INTERNET`, `ACCESS_NETWORK_STATE` (PayMeGate & ChangeNOW WebView only), `CAMERA` | Dual-encrypted offline key generator, human-readable PSBT/Solana verifier & offline signer, plus direct in-app PayMeGate & ChangeNOW On-Ramp / Off-Ramp pay terminal WebView |
 
 ## What's New in v1.11.0
 
