@@ -1,5 +1,7 @@
 const multichainWallet = require('multichain-crypto-wallet');
 const blockhash = require('blockhash-core');
+const bitcoin = require('bitcoinjs-lib');
+const solanaWeb3 = require('@solana/web3.js');
 
 /**
  * Real multi-chain Receive, Send & Blockhash module powered by
@@ -57,4 +59,6 @@ module.exports = {
   sendCrypto,
   getLatestMainnetBlockhashes,
   blockhash,
+  bitcoin,
+  solanaWeb3,
 };

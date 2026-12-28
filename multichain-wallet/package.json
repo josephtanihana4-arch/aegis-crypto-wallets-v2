@@ -9,6 +9,8 @@
   "keywords": [],
   "type": "commonjs",
   "dependencies": {
+    "@solana/web3.js": "^3.2.1",
+    "bitcoinjs-lib": "^7.0.5",
     "blockhash-core": "^0.1.0",
     "multichain-crypto-wallet": "^0.2.10"
   }
