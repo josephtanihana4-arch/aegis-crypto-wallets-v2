@@ -229,7 +229,7 @@ fun PayMeGateWebCheckoutOverlay(
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.javaScriptCanOpenWindowsAutomatically = true
-                        settings.setSupportMultipleWindows(false)
+                        settings.setSupportMultipleWindows(true)
                         settings.loadWithOverviewMode = true
                         settings.useWideViewPort = true
                         settings.setSupportZoom(true)
@@ -247,6 +247,28 @@ fun PayMeGateWebCheckoutOverlay(
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                 progress = newProgress
                                 isLoading = newProgress < 100
+                            }
+
+                            override fun onCreateWindow(
+                                view: WebView?,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: android.os.Message?
+                            ): Boolean {
+                                val popup = WebView(ctx).apply {
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                                            val popupUrl = req?.url?.toString()
+                                            if (!popupUrl.isNullOrBlank()) {
+                                                view?.loadUrl(popupUrl)
+                                            }
+                                            return true
+                                        }
+                                    }
+                                }
+                                (resultMsg?.obj as? WebView.WebViewTransport)?.webView = popup
+                                resultMsg?.sendToTarget()
+                                return true
                             }
                         }
                         webViewClient = object : WebViewClient() {
