@@ -254,7 +254,6 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                                 email = email
                             )
                         },
-                        onOpenIcRampP2p = { viewModel.openIcRampP2pWebView() },
                         onOpenSettings = { activeTab = ColdTab.SECURITY },
                         onCopy = { label, text -> copyColdAddress(context, label, text) }
                     )

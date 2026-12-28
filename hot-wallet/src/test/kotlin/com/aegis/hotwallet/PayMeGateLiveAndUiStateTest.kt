@@ -173,20 +173,7 @@ class PayMeGateLiveAndUiStateTest {
             assertTrue("On-Ramp order UUID must be non-blank", onRampOrder.orderUUID.isNotBlank())
             assertTrue("On-Ramp checkoutUrl must be HTTPS", onRampOrder.checkoutUrl.startsWith("https://"))
         } finally {
-            api.cancelOrder(liveKey, onRampOrder.orderUUID, "Automated v1.8.1 verification cleanup")
-        }
-    }
-
-    @Test
-    fun icRampP2pCanisterFrontendIsConfiguredAndReachableLive() {
-        val url = BuildConfig.ICRAMP_P2P_URL
-        assertTrue("ICRAMP_P2P_URL must be HTTPS", url.startsWith("https://"))
-        val http = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .build()
-        http.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
-            assertTrue("icRamp live canister must respond 200..399, got ${resp.code}", resp.code in 200..399)
+            api.cancelOrder(liveKey, onRampOrder.orderUUID, "Automated v1.11.0 verification cleanup")
         }
     }
 }

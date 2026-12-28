@@ -7,14 +7,14 @@ Two separate, production-oriented Android applications built with shared, verifi
 | App | Package ID | Network Permission | Role |
 |---|---|---|---|
 | **Aegis Hot Wallet** | `com.aegis.hotwallet` | `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` | Online Mainnet wallet (direct hot signing), live Mempool/Solana scanner, live PayMeGate On-Ramp & Off-Ramp (Sell) In-App WebView (20 live methods), **and** watch-only companion for Cold Vault |
-| **Aegis Cold Vault** | `com.aegis.coldvault` | `INTERNET`, `ACCESS_NETWORK_STATE` (PayMeGate On-Ramp/Off-Ramp WebView only), `CAMERA` | Dual-encrypted offline key generator, human-readable PSBT/Solana verifier & offline signer, plus direct in-app PayMeGate & icRamp P2P On-Ramp / Off-Ramp WebView |
+| **Aegis Cold Vault** | `com.aegis.coldvault` | `INTERNET`, `ACCESS_NETWORK_STATE` (PayMeGate On-Ramp/Off-Ramp WebView only), `CAMERA` | Dual-encrypted offline key generator, human-readable PSBT/Solana verifier & offline signer, plus direct in-app PayMeGate On-Ramp / Off-Ramp pay terminal WebView |
 
-## What's New in v1.10.0
+## What's New in v1.11.0
 
-- **Integrated [`reymom/ic2P2ramp`](https://github.com/reymom/ic2P2ramp) (icRamp Decentralized P2P On-Ramp & Off-Ramp) into Repo & Both APKs**:
-  - Installed `https://github.com/reymom/ic2P2ramp` as a Git submodule at `third_party/ic2P2ramp` (MIT License).
-  - Added 1-tap **Live icRamp P2P On-Ramp & Off-Ramp WebView** (`https://inpxl-jqaaa-aaaap-qqdwa-cai.icp0.io`) for Bitcoin (BTC), Solana (SOL), Ethereum & ICP inside **both** `Aegis Hot Wallet` (`Ramp` tab) and `Aegis Cold Vault` (`On-Ramp` tab), with 1-tap Copy BTC / Copy SOL address bars.
-  - Runs alongside **PayMeGate** (all 20 live methods) powered by the live Cloudflare Worker relay in Public APKs (`RELAY LIVE`, zero embedded secrets) and direct built-in `PAYMEGATE_API_KEY` in PrivateLive APKs (`PRIVATE LIVE`) — **zero simulation**.
+- **Tablet & Phone Responsive Pay Terminal Display (`PayMeGate` On-Ramp & Off-Ramp)**:
+  - Fixed Android status bar overlap (top `ON-RAMP` / `OFF-RAMP SELL` pill) and 3-button/gesture navigation bar overlap (bottom `Direct Provider` / `Browser` / `Send` buttons) with full `statusBarsPadding()`, `displayCutoutPadding()`, `navigationBarsPadding()`, and `imePadding()` in both `Aegis Hot Wallet` and `Aegis Cold Vault`.
+  - Added adaptive `BoxWithConstraints` tablet & phone layout (`widthIn(max = 860.dp)` centered on tablets `>= 600dp`, full-bleed on phones), `resizeableActivity="true"` + `configChanges` so rotating a tablet/phone never reloads an active checkout, and WebView viewport auto-sizing (`TEXT_AUTOSIZING`, pinch-to-zoom).
+  - Removed `icRamp` (`ic2P2ramp`) so both APKs focus cleanly on the unified **PayMeGate On-Ramp & Off-Ramp Terminal** (all 20 live payment methods, zero simulation).
 
 ## What's New in v1.9.1
 

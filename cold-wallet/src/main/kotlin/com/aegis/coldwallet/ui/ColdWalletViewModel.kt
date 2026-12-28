@@ -221,20 +221,6 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun openIcRampP2pWebView() {
-        _state.update { s ->
-            s.copy(
-                activeWebCheckout = ColdWebCheckoutState(
-                    title = "icRamp P2P On-Ramp & Off-Ramp",
-                    subtitle = "Decentralized BTC / SOL / ICP P2P (github.com/reymom/ic2P2ramp)",
-                    url = com.aegis.coldwallet.BuildConfig.ICRAMP_P2P_URL,
-                    modeBadge = "ICP P2P RAMP",
-                    order = null
-                )
-            )
-        }
-    }
-
     fun closeColdWebCheckout() {
         _state.update { it.copy(activeWebCheckout = null) }
     }
