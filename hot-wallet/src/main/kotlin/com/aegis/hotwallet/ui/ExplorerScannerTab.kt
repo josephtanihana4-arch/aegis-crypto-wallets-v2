@@ -4,8 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import com.aegis.wallet.ui.R as UiSharedR
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,18 +64,23 @@ fun ExplorerScannerTab(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Image(
+                    painter = painterResource(id = UiSharedR.drawable.ic_provider_blockchain),
+                    contentDescription = "Blockchain.com Explorer",
+                    modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp))
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "BTC Mempool & Solana Scanner",
+                        text = "Blockchain.com Explorer (BTC & SOL)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = AegisColors.TextPrimary
                     )
                     Text(
-                        text = "Check any real Bitcoin Mainnet (mempool.space) or Solana Mainnet-Beta address, live balance, UTXOs, SPL tokens, and transactions.",
+                        text = "Check any real Bitcoin or Solana address, live balance, UTXOs, SPL tokens, and transactions via Blockchain.com Explorer.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AegisColors.TextSecondary
                     )
@@ -141,7 +152,7 @@ fun ExplorerScannerTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatusPill("BITCOIN MEMPOOL.SPACE", AegisColors.BitcoinOrange)
+                    StatusPill("BLOCKCHAIN.COM BTC EXPLORER", AegisColors.BitcoinOrange)
                     btc.tipBlockHeight?.let { h ->
                         StatusPill("BLOCK #$h", AegisColors.SuccessGreen)
                     }
@@ -206,7 +217,7 @@ fun ExplorerScannerTab(
                         modifier = Modifier.weight(1f)
                     ) { Text("Save") }
                     OutlinedButton(
-                        onClick = { openExternalUrl(context, "https://mempool.space/address/${btc.address}") },
+                        onClick = { openExternalUrl(context, "https://www.blockchain.com/explorer/addresses/btc/${btc.address}") },
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
@@ -257,7 +268,7 @@ fun ExplorerScannerTab(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { openExternalUrl(context, "https://mempool.space/tx/${tx.txid}") }
+                                .clickable { openExternalUrl(context, "https://www.blockchain.com/explorer/transactions/btc/${tx.txid}") }
                                 .padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -359,7 +370,7 @@ fun ExplorerScannerTab(
                         modifier = Modifier.weight(1f)
                     ) { Text("Save") }
                     OutlinedButton(
-                        onClick = { openExternalUrl(context, "https://solscan.io/account/${sol.address}") },
+                        onClick = { openExternalUrl(context, "https://www.blockchain.com/explorer/addresses/sol/${sol.address}") },
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
@@ -409,7 +420,7 @@ fun ExplorerScannerTab(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { openExternalUrl(context, "https://solscan.io/tx/${sig.signature}") }
+                                .clickable { openExternalUrl(context, "https://www.blockchain.com/explorer/transactions/sol/${sig.signature}") }
                                 .padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically

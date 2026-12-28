@@ -186,7 +186,7 @@ fun HotWalletApp(
                     ScannerPurpose.PAIR_COLD -> "Point camera at the Watch-Only Pairing QR on Aegis Cold Vault"
                     ScannerPurpose.SCAN_PAYMENT_QR -> "Supports BTC/SOL addresses, BIP-21, and Solana Pay QRs"
                     ScannerPurpose.SCAN_ADD_ADDRESS -> "Scan any real Bitcoin Mainnet or Solana Mainnet-Beta address QR"
-                    ScannerPurpose.SCAN_EXPLORER -> "Inspect any real BTC (mempool.space) or SOL Mainnet address & balance"
+                    ScannerPurpose.SCAN_EXPLORER -> "Inspect any real BTC or SOL address via Blockchain.com Explorer"
                     ScannerPurpose.SCAN_SIGNED_TX -> "Point camera at the Signed QR displayed by Aegis Cold Vault"
                     ScannerPurpose.SCAN_COLD_ONRAMP -> "Point camera at a QR from Aegis Cold Vault"
                 },
@@ -924,7 +924,7 @@ private fun PortfolioTab(
                     Text("Send BTC")
                 }
                 OutlinedButton(onClick = { onScanAddress(state.activeBtcReceiveAddress) }, modifier = Modifier.weight(1f)) {
-                    Text("Mempool Scan")
+                    Text("Blockchain.com Scan")
                 }
                 OutlinedButton(onClick = { onCopy("BTC Mainnet Address", state.activeBtcReceiveAddress) }) {
                     Text("Copy")
