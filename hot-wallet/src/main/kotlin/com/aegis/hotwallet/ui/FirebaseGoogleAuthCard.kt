@@ -69,39 +69,39 @@ private suspend fun uploadPrivateWalletToGoogleDrive(
 ): Result<String> = withContext(Dispatchers.IO) {
     runCatching {
         val client = OkHttpClient()
-        val jsonMediaType = "application/json; charset=UTF-8".toMediaType()
-        val metadata = JSONObject()
-            .put("name", fileName)
-            .put("mimeType", "application/json")
-            .toString()
-
-        // Use multipart/related with RequestBody parts directly (no manual Content-Type header in OkHttp Headers)
-        val body = MultipartBody.Builder()
-            .setType("multipart/related".toMediaType())
-            .addPart(metadata.toRequestBody(jsonMediaType))
-            .addPart(jsonContent.toRequestBody(jsonMediaType))
-            .build()
-
         val apiKeyParam = com.aegis.hotwallet.BuildConfig.GOOGLE_DRIVE_API_KEY
             .takeIf { it.isNotBlank() }
             ?.let { "&key=$it" }
             .orEmpty()
-        val req = Request.Builder()
-            .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name$apiKeyParam")
+
+        // Step 1: Simple media upload (avoids all multipart boundary / Content-Type header rejections)
+        val uploadReq = Request.Builder()
+            .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id$apiKeyParam")
             .header("Authorization", "Bearer $accessToken")
-            .post(body)
+            .post(jsonContent.toRequestBody("application/octet-stream".toMediaType()))
             .build()
 
-        client.newCall(req).execute().use { resp ->
+        val fileId = client.newCall(uploadReq).execute().use { resp ->
             val respText = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 error("Google Drive upload failed (HTTP ${resp.code}): $respText")
             }
-            val fileId = JSONObject(respText).optString("id", "")
-            if (fileId.isBlank()) error("Google Drive did not return a file ID.")
-            HotGoogleDriveSession.lastDriveFileId = fileId
-            fileId
+            val id = JSONObject(respText).optString("id", "")
+            if (id.isBlank()) error("Google Drive did not return a file ID.")
+            id
         }
+
+        // Step 2: Set exact filename (e.g. Main_Wallet_1) via Drive v3 PATCH
+        val metaJson = JSONObject().put("name", fileName).toString()
+        val patchReq = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files/$fileId?fields=id,name$apiKeyParam")
+            .header("Authorization", "Bearer $accessToken")
+            .patch(metaJson.toRequestBody("application/json; charset=UTF-8".toMediaType()))
+            .build()
+        client.newCall(patchReq).execute().use { /* best-effort rename */ }
+
+        HotGoogleDriveSession.lastDriveFileId = fileId
+        fileId
     }
 }
 

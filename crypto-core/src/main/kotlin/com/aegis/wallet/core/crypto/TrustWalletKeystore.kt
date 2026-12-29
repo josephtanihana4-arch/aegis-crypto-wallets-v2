@@ -116,18 +116,25 @@ object TrustWalletKeystore {
         }
         val ivHex = extractJsonString(rawJson, "iv") ?: error("Missing cipherparams.iv")
         val ciphertextHex = extractJsonString(rawJson, "ciphertext") ?: error("Missing crypto.ciphertext")
+        val kdfName = extractJsonString(rawJson, "kdf") ?: "scrypt"
         val saltHex = extractJsonString(rawJson, "salt") ?: error("Missing kdfparams.salt")
         val expectedMacHex = extractJsonString(rawJson, "mac") ?: error("Missing crypto.mac")
-        val n = extractJsonInt(rawJson, "n") ?: 4096
-        val r = extractJsonInt(rawJson, "r") ?: 8
-        val p = extractJsonInt(rawJson, "p") ?: 6
         val dkLen = extractJsonInt(rawJson, "dklen") ?: 32
 
         val salt = saltHex.fromHex()
         val iv = ivHex.fromHex()
         val ciphertext = ciphertextHex.fromHex()
 
-        val derivedKey = SCrypt.generate(password.toByteArray(Charsets.UTF_8), salt, n, r, p, dkLen)
+        val derivedKey = if (kdfName.equals("pbkdf2", ignoreCase = true)) {
+            val c = extractJsonInt(rawJson, "c") ?: 262144
+            val spec = javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt, c, dkLen * 8)
+            javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } else {
+            val n = extractJsonInt(rawJson, "n") ?: 4096
+            val r = extractJsonInt(rawJson, "r") ?: 8
+            val p = extractJsonInt(rawJson, "p") ?: 6
+            SCrypt.generate(password.toByteArray(Charsets.UTF_8), salt, n, r, p, dkLen)
+        }
         val encKey = derivedKey.copyOfRange(0, 16)
         val macKey = derivedKey.copyOfRange(16, 32)
 
