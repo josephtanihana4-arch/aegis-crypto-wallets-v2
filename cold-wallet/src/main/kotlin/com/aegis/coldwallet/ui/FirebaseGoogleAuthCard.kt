@@ -62,6 +62,38 @@ object ColdGoogleDriveSession {
     var lastDriveFileId: String? = null
 }
 
+private fun findOrCreateAegisFolder(
+    client: OkHttpClient,
+    accessToken: String,
+    apiKeyParam: String
+): String? {
+    val qReq = Request.Builder()
+        .url("https://www.googleapis.com/drive/v3/files?q=name%3D'AegisWallet'%20and%20mimeType%3D'application%2Fvnd.google-apps.folder'%20and%20trashed%3Dfalse&pageSize=1&fields=files(id)$apiKeyParam")
+        .header("Authorization", "Bearer $accessToken")
+        .get()
+        .build()
+    val existingId = client.newCall(qReq).execute().use { resp ->
+        if (!resp.isSuccessful) null else {
+            val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("files")
+            if (arr != null && arr.length() > 0) arr.getJSONObject(0).optString("id", "").takeIf { it.isNotBlank() } else null
+        }
+    }
+    if (existingId != null) return existingId
+
+    val createBody = JSONObject()
+        .put("name", "AegisWallet")
+        .put("mimeType", "application/vnd.google-apps.folder")
+        .toString()
+    val cReq = Request.Builder()
+        .url("https://www.googleapis.com/drive/v3/files?fields=id$apiKeyParam")
+        .header("Authorization", "Bearer $accessToken")
+        .post(createBody.toRequestBody("application/json; charset=UTF-8".toMediaType()))
+        .build()
+    return client.newCall(cReq).execute().use { resp ->
+        if (!resp.isSuccessful) null else JSONObject(resp.body?.string().orEmpty()).optString("id", "").takeIf { it.isNotBlank() }
+    }
+}
+
 private suspend fun uploadColdWalletToGoogleDrive(
     accessToken: String,
     fileName: String,
@@ -74,7 +106,9 @@ private suspend fun uploadColdWalletToGoogleDrive(
             ?.let { "&key=$it" }
             .orEmpty()
 
-        // Step 1: Simple media upload (avoids all multipart boundary / Content-Type header rejections)
+        val folderId = runCatching { findOrCreateAegisFolder(client, accessToken, apiKeyParam) }.getOrNull()
+
+        // Step 1: Simple media upload (official Drive v3 manage-uploads)
         val uploadReq = Request.Builder()
             .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id$apiKeyParam")
             .header("Authorization", "Bearer $accessToken")
@@ -91,17 +125,43 @@ private suspend fun uploadColdWalletToGoogleDrive(
             id
         }
 
-        // Step 2: Set exact filename (e.g. Main_Wallet_Cold_1) via Drive v3 PATCH
+        // Step 2: Set exact filename (Main_Wallet_Cold_1) & move into AegisWallet folder via Drive v3 PATCH
         val metaJson = JSONObject().put("name", fileName).toString()
+        val parentQuery = if (!folderId.isNullOrBlank()) "&addParents=$folderId" else ""
         val patchReq = Request.Builder()
-            .url("https://www.googleapis.com/drive/v3/files/$fileId?fields=id,name$apiKeyParam")
+            .url("https://www.googleapis.com/drive/v3/files/$fileId?fields=id,name$parentQuery$apiKeyParam")
             .header("Authorization", "Bearer $accessToken")
             .patch(metaJson.toRequestBody("application/json; charset=UTF-8".toMediaType()))
             .build()
-        client.newCall(patchReq).execute().use { /* best-effort rename */ }
+        client.newCall(patchReq).execute().use { /* best-effort rename & folder move */ }
 
         ColdGoogleDriveSession.lastDriveFileId = fileId
         fileId
+    }
+}
+
+private suspend fun copyColdWalletFileInGoogleDrive(
+    accessToken: String,
+    sourceFileId: String,
+    copyName: String
+): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+        val client = OkHttpClient()
+        val apiKeyParam = com.aegis.coldwallet.BuildConfig.GOOGLE_DRIVE_API_KEY
+            .takeIf { it.isNotBlank() }
+            ?.let { "&key=$it" }
+            .orEmpty()
+        val body = JSONObject().put("name", copyName).toString()
+        val req = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files/$sourceFileId/copy?fields=id,name$apiKeyParam")
+            .header("Authorization", "Bearer $accessToken")
+            .post(body.toRequestBody("application/json; charset=UTF-8".toMediaType()))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val respText = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Google Drive copy failed (HTTP ${resp.code}): $respText")
+            JSONObject(respText).optString("id", "").ifBlank { error("No copied file ID returned") }
+        }
     }
 }
 
@@ -486,8 +546,33 @@ fun FirebaseGoogleSignInCard(
             }
             OutlinedButton(
                 onClick = {
+                    val fileId = ColdGoogleDriveSession.lastDriveFileId
+                    if (fileId.isNullOrBlank()) {
+                        statusMessage = "Send Main_Wallet_Cold_1 to Google Drive first to get its File ID."
+                        return@OutlinedButton
+                    }
+                    runWithDriveToken { token ->
+                        val copied = copyColdWalletFileInGoogleDrive(
+                            accessToken = token,
+                            sourceFileId = fileId,
+                            copyName = "Main_Wallet_Cold_1_copy"
+                        )
+                        statusMessage = copied.fold(
+                            onSuccess = { newId -> "Copied Main_Wallet_Cold_1_copy in Google Drive! File ID: $newId" },
+                            onFailure = { e -> e.localizedMessage ?: "Google Drive copy failed." }
+                        )
+                    }
+                },
+                enabled = !isBusy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Copy Drive Wallet (Main_Wallet_Cold_1_copy)", style = MaterialTheme.typography.labelSmall)
+            }
+            OutlinedButton(
+                onClick = {
                     auth?.signOut()
                     ColdGoogleDriveSession.googleAccessToken = null
+                    ColdGoogleDriveSession.lastDriveFileId = null
                     currentUser = null
                     statusMessage = "Signed out."
                 },
