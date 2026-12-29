@@ -202,6 +202,94 @@ private suspend fun downloadLatestWalletFromGoogleDrive(
     }
 }
 
+private data class HotDriveWalletFile(
+    val id: String,
+    val name: String,
+    val modifiedTime: String
+)
+
+private suspend fun listWalletFilesInGoogleDrive(
+    accessToken: String
+): Result<List<HotDriveWalletFile>> = withContext(Dispatchers.IO) {
+    runCatching {
+        val client = OkHttpClient()
+        val apiKeyParam = com.aegis.hotwallet.BuildConfig.GOOGLE_DRIVE_API_KEY
+            .takeIf { it.isNotBlank() }
+            ?.let { "&key=$it" }
+            .orEmpty()
+        val req = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files?q=name%20contains%20'Main_Wallet'%20and%20trashed%3Dfalse&orderBy=modifiedTime%20desc&pageSize=10&fields=files(id,name,modifiedTime)$apiKeyParam")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Google Drive list failed (HTTP ${resp.code}): $text")
+            val arr = JSONObject(text).optJSONArray("files")
+            val out = mutableListOf<HotDriveWalletFile>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    out.add(
+                        HotDriveWalletFile(
+                            id = obj.optString("id", ""),
+                            name = obj.optString("name", "Main_Wallet_1"),
+                            modifiedTime = obj.optString("modifiedTime", "").take(16).replace("T", " ")
+                        )
+                    )
+                }
+            }
+            out
+        }
+    }
+}
+
+private suspend fun downloadWalletByIdFromGoogleDrive(
+    accessToken: String,
+    fileId: String
+): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+        val client = OkHttpClient()
+        val apiKeyParam = com.aegis.hotwallet.BuildConfig.GOOGLE_DRIVE_API_KEY
+            .takeIf { it.isNotBlank() }
+            ?.let { "&key=$it" }
+            .orEmpty()
+        val dlReq = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files/$fileId?alt=media$apiKeyParam")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+        client.newCall(dlReq).execute().use { resp ->
+            val content = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Google Drive download failed (HTTP ${resp.code}): $content")
+            content
+        }
+    }
+}
+
+private suspend fun deleteWalletFileInGoogleDrive(
+    accessToken: String,
+    fileId: String
+): Result<Unit> = withContext(Dispatchers.IO) {
+    runCatching {
+        val client = OkHttpClient()
+        val apiKeyParam = com.aegis.hotwallet.BuildConfig.GOOGLE_DRIVE_API_KEY
+            .takeIf { it.isNotBlank() }
+            ?.let { "?key=$it" }
+            .orEmpty()
+        val delReq = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files/$fileId$apiKeyParam")
+            .header("Authorization", "Bearer $accessToken")
+            .delete()
+            .build()
+        client.newCall(delReq).execute().use { resp ->
+            if (!resp.isSuccessful && resp.code != 204) {
+                error("Google Drive delete failed (HTTP ${resp.code}): ${resp.body?.string().orEmpty()}")
+            }
+        }
+    }
+}
+
 /**
  * Full-screen Google Sign-In Gate that blocks wallet access until the user signs in
  * with their Google Account via Firebase Authentication (aegis-10f22).
@@ -348,6 +436,36 @@ fun FirebaseGoogleSignInCard(
     var walletPin by remember { mutableStateOf("") }
     var isBusy by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var driveFiles by remember { mutableStateOf<List<HotDriveWalletFile>>(emptyList()) }
+
+    val exportLocalWalletLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            if (walletPin.isBlank()) {
+                statusMessage = "Enter your Wallet PIN / Password above first."
+                return@rememberLauncherForActivityResult
+            }
+            isBusy = true
+            scope.launch {
+                val exported = withContext(Dispatchers.Default) { onExportTrustWalletV3(walletPin) }
+                if (exported.isFailure) {
+                    statusMessage = exported.exceptionOrNull()?.localizedMessage ?: "Export failed (check PIN)."
+                } else {
+                    val saved = runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(exported.getOrThrow().toByteArray(Charsets.UTF_8))
+                        } ?: error("Unable to open output stream.")
+                    }
+                    statusMessage = saved.fold(
+                        onSuccess = { "Saved Trust Wallet V3 file (Main_Wallet_1) to device storage!" },
+                        onFailure = { e -> "Local save failed: ${e.localizedMessage}" }
+                    )
+                }
+                isBusy = false
+            }
+        }
+    }
 
     val importLocalWalletLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -542,6 +660,143 @@ fun FirebaseGoogleSignInCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("Import Wallet File", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        if (walletPin.isBlank()) {
+                            statusMessage = "Enter your Wallet PIN / Password above first."
+                            return@OutlinedButton
+                        }
+                        exportLocalWalletLauncher.launch("Main_Wallet_1")
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Save Local File", style = MaterialTheme.typography.labelSmall)
+                }
+                OutlinedButton(
+                    onClick = {
+                        runWithDriveToken { token ->
+                            val listed = listWalletFilesInGoogleDrive(token)
+                            listed.onSuccess { list ->
+                                driveFiles = list
+                                if (list.isNotEmpty()) {
+                                    HotGoogleDriveSession.lastDriveFileId = list.first().id
+                                }
+                                statusMessage = if (list.isEmpty()) {
+                                    "No Main_Wallet files found in Google Drive yet."
+                                } else {
+                                    "Loaded ${list.size} wallet file(s) from Google Drive."
+                                }
+                            }.onFailure { e ->
+                                statusMessage = e.localizedMessage ?: "Failed to list Drive files."
+                            }
+                        }
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("List Drive Files", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (driveFiles.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AegisColors.ObsidianBg.copy(alpha = 0.6f))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Google Drive Wallet Files (${driveFiles.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = AegisColors.SolanaMint
+                    )
+                    driveFiles.forEach { df ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(AegisColors.CardDark)
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "${df.name}  •  ${df.modifiedTime}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AegisColors.TextPrimary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (walletPin.isBlank()) {
+                                            statusMessage = "Enter your Wallet PIN / Password above first."
+                                            return@OutlinedButton
+                                        }
+                                        runWithDriveToken { token ->
+                                            val dl = downloadWalletByIdFromGoogleDrive(token, df.id)
+                                            dl.onSuccess { raw ->
+                                                onImportTrustWalletV3(raw, walletPin) { res ->
+                                                    statusMessage = res.fold(
+                                                        onSuccess = { it },
+                                                        onFailure = { e -> e.localizedMessage ?: "Decrypt/Import failed." }
+                                                    )
+                                                }
+                                            }.onFailure { e ->
+                                                statusMessage = e.localizedMessage ?: "Drive download failed."
+                                            }
+                                        }
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Import", style = MaterialTheme.typography.labelSmall)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        runWithDriveToken { token ->
+                                            val copied = copyWalletFileInGoogleDrive(token, df.id, "${df.name}_copy")
+                                            statusMessage = copied.fold(
+                                                onSuccess = { newId -> "Copied ${df.name}_copy! File ID: $newId" },
+                                                onFailure = { e -> e.localizedMessage ?: "Copy failed." }
+                                            )
+                                            listWalletFilesInGoogleDrive(token).onSuccess { driveFiles = it }
+                                        }
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Copy", style = MaterialTheme.typography.labelSmall)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        runWithDriveToken { token ->
+                                            val del = deleteWalletFileInGoogleDrive(token, df.id)
+                                            statusMessage = del.fold(
+                                                onSuccess = { "Deleted ${df.name} from Google Drive." },
+                                                onFailure = { e -> e.localizedMessage ?: "Delete failed." }
+                                            )
+                                            listWalletFilesInGoogleDrive(token).onSuccess { driveFiles = it }
+                                        }
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Delete", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             OutlinedButton(

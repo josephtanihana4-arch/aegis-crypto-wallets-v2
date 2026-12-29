@@ -14,8 +14,8 @@ android {
         applicationId = "com.aegis.coldvault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 44
-        versionName = "1.39.0"
+        versionCode = 45
+        versionName = "1.40.0"
 
         val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
             .replace("\\", "\\\\")
