@@ -808,6 +808,33 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
         _state.update { it.copy(revealedMnemonic = null) }
     }
 
+    fun exportTrustWalletV3(pin: String): Result<String> = runCatching {
+        val phrase = Bip39.normalizeWords(repo.unlockMnemonic(pin)).joinToString(" ")
+        com.aegis.wallet.core.crypto.TrustWalletKeystore.encryptToTrustWalletJson(
+            mnemonic = phrase,
+            password = pin,
+            walletName = "Main_Wallet_Cold_1",
+            btcAddress = _state.value.pairingPayload?.btcReceiveAddress0.orEmpty(),
+            solAddress = _state.value.pairingPayload?.solanaAddress.orEmpty()
+        )
+    }
+
+    fun importTrustWalletV3(rawJson: String, password: String, onDone: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                runCatching {
+                    com.aegis.wallet.core.crypto.TrustWalletKeystore.decryptFromTrustWalletJson(rawJson, password)
+                }
+            }
+            res.onSuccess { dec ->
+                createOrImportVault(dec.mnemonic, password, dec.name)
+                onDone(Result.success("Imported Trust Wallet (${dec.name})!"))
+            }.onFailure { err ->
+                onDone(Result.failure(err))
+            }
+        }
+    }
+
     fun wipeColdVault() {
         repo.wipeVault()
         _state.update {

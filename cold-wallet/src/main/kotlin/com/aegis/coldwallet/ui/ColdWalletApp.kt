@@ -240,6 +240,8 @@ fun ColdWalletApp(viewModel: ColdWalletViewModel) {
                             pendingSaveBytes = output.fileBytes
                             saveFileLauncher.launch(output.suggestedFileName)
                         },
+                        onExportTrustWalletV3 = { pin -> viewModel.exportTrustWalletV3(pin) },
+                        onImportTrustWalletV3 = { raw, pwd, cb -> viewModel.importTrustWalletV3(raw, pwd, cb) },
                         onResetFlow = { viewModel.clearReviewAndSignedOutput() }
                     )
                     ColdTab.ON_RAMP -> ColdOnRampTab(
@@ -520,9 +522,16 @@ private fun ColdSignTab(
     onOpenOnRamp: () -> Unit,
     onApproveSign: (String) -> Unit,
     onExportSignedFile: (SignedOfflineOutput) -> Unit,
+    onExportTrustWalletV3: (pin: String) -> Result<String>,
+    onImportTrustWalletV3: (rawJson: String, password: String, onDone: (Result<String>) -> Unit) -> Unit,
     onResetFlow: () -> Unit
 ) {
-    FirebaseGoogleSignInCard()
+    FirebaseGoogleSignInCard(
+        btcAddress = state.pairingPayload?.btcReceiveAddress0.orEmpty(),
+        solAddress = state.pairingPayload?.solanaAddress.orEmpty(),
+        onExportTrustWalletV3 = onExportTrustWalletV3,
+        onImportTrustWalletV3 = onImportTrustWalletV3
+    )
 
     val signedOut = state.signedOutput
     if (signedOut != null) {

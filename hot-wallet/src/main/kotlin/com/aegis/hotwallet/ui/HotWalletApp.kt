@@ -573,6 +573,8 @@ fun HotWalletApp(
                             vaultSubTab = VaultSubTab.ADDRESSES
                             activeTab = HotTab.VAULT
                         },
+                        onExportTrustWalletV3 = { pin -> viewModel.exportTrustWalletV3(pin) },
+                        onImportTrustWalletV3 = { raw, pwd, cb -> viewModel.importTrustWalletV3(raw, pwd, cb) },
                         onCopy = { label, text -> copyToClipboard(context, label, text) }
                     )
                     HotTab.SEND -> SendTab(
@@ -776,11 +778,15 @@ private fun PortfolioTab(
     onOpenCreatePaymentPage: () -> Unit,
     onScanAddress: (String) -> Unit,
     onOpenAddresses: () -> Unit,
+    onExportTrustWalletV3: (pin: String) -> Result<String>,
+    onImportTrustWalletV3: (rawJson: String, password: String, onDone: (Result<String>) -> Unit) -> Unit,
     onCopy: (String, String) -> Unit
 ) {
     FirebaseGoogleSignInCard(
         btcAddress = state.effectiveOnRampBtcAddress,
-        solAddress = state.effectiveOnRampSolAddress
+        solAddress = state.effectiveOnRampSolAddress,
+        onExportTrustWalletV3 = onExportTrustWalletV3,
+        onImportTrustWalletV3 = onImportTrustWalletV3
     )
 
     SectionCard(borderColor = AegisColors.BorderSubtle) {

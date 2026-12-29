@@ -274,6 +274,10 @@ fun ColdGoogleSignInGate(
 fun FirebaseGoogleSignInCard(
     btcAddress: String = "",
     solAddress: String = "",
+    onExportTrustWalletV3: (pin: String) -> Result<String> = { Result.failure(IllegalStateException("Wallet export unavailable")) },
+    onImportTrustWalletV3: (rawJson: String, password: String, onDone: (Result<String>) -> Unit) -> Unit = { _, _, cb ->
+        cb(Result.failure(IllegalStateException("Wallet import unavailable")))
+    },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -281,34 +285,32 @@ fun FirebaseGoogleSignInCard(
     val scope = rememberCoroutineScope()
     val auth = remember { runCatching { FirebaseAuth.getInstance() }.getOrNull() }
     var currentUser by remember { mutableStateOf<FirebaseUser?>(auth?.currentUser) }
+    var walletPin by remember { mutableStateOf("") }
     var isBusy by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
-
-    fun buildMainWalletPayload(user: FirebaseUser?): String {
-        val accounts = org.json.JSONArray()
-            .put(JSONObject().put("chain", "BTC").put("address", btcAddress))
-            .put(JSONObject().put("chain", "SOL").put("address", solAddress))
-        return JSONObject()
-            .put("version", 1)
-            .put("id", user?.uid ?: "aegis-cold-1")
-            .put("name", "Main_Wallet_Cold_1")
-            .put("type", "AegisColdVault")
-            .put("activeAccounts", accounts)
-            .put("crypto", JSONObject().put("email", user?.email ?: "").put("savedAtUtc", System.currentTimeMillis()))
-            .toString(2)
-    }
 
     val importLocalWalletLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            if (walletPin.isBlank()) {
+                statusMessage = "Enter your Wallet PIN / Password above first, then tap Import Wallet File."
+                return@rememberLauncherForActivityResult
+            }
+            isBusy = true
             runCatching {
-                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-                val obj = JSONObject(text)
-                val wName = obj.optString("name", obj.optString("wallet", "Main_Wallet_Cold_1"))
-                statusMessage = "Imported $wName wallet file!"
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            }.onSuccess { raw ->
+                onImportTrustWalletV3(raw, walletPin) { result ->
+                    isBusy = false
+                    statusMessage = result.fold(
+                        onSuccess = { it },
+                        onFailure = { e -> e.localizedMessage ?: "Import failed." }
+                    )
+                }
             }.onFailure { e ->
-                statusMessage = "Import wallet file failed: ${e.localizedMessage}"
+                isBusy = false
+                statusMessage = "Could not read file: ${e.localizedMessage}"
             }
         }
     }
@@ -375,7 +377,7 @@ fun FirebaseGoogleSignInCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Google Drive Main_Wallet_Cold_1",
+                text = "Trust Wallet V3 • Google Drive",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = AegisColors.TextPrimary
@@ -401,16 +403,34 @@ fun FirebaseGoogleSignInCard(
                     color = AegisColors.TextSecondary
                 )
             }
+            androidx.compose.material3.OutlinedTextField(
+                value = walletPin,
+                onValueChange = { walletPin = it },
+                label = { Text("Vault PIN / Trust Wallet Password") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
             Button(
                 onClick = {
+                    if (walletPin.isBlank()) {
+                        statusMessage = "Enter your Vault PIN / Password above first."
+                        return@Button
+                    }
                     runWithDriveToken { token ->
+                        val exported = withContext(Dispatchers.Default) {
+                            onExportTrustWalletV3(walletPin)
+                        }
+                        if (exported.isFailure) {
+                            statusMessage = exported.exceptionOrNull()?.localizedMessage ?: "Export failed (check PIN)."
+                            return@runWithDriveToken
+                        }
                         val upload = uploadColdWalletToGoogleDrive(
                             accessToken = token,
                             fileName = "Main_Wallet_Cold_1",
-                            jsonContent = buildMainWalletPayload(user)
+                            jsonContent = exported.getOrThrow()
                         )
                         statusMessage = upload.fold(
-                            onSuccess = { id -> "Sent Main_Wallet_Cold_1 to Google Drive! File ID: $id" },
+                            onSuccess = { id -> "Sent Trust Wallet Main_Wallet_Cold_1 to Google Drive! File ID: $id" },
                             onFailure = { e -> e.localizedMessage ?: "Drive upload failed." }
                         )
                     }
@@ -423,7 +443,7 @@ fun FirebaseGoogleSignInCard(
                 )
             ) {
                 Text(
-                    text = if (isBusy) "Sending to Google Drive..." else "Send Main_Wallet_Cold_1 to Google Drive",
+                    text = if (isBusy) "Encrypting & Sending..." else "Send Main_Wallet_Cold_1 to Google Drive",
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -433,16 +453,22 @@ fun FirebaseGoogleSignInCard(
             ) {
                 OutlinedButton(
                     onClick = {
+                        if (walletPin.isBlank()) {
+                            statusMessage = "Enter your Vault PIN / Password above first."
+                            return@OutlinedButton
+                        }
                         runWithDriveToken { token ->
                             val dl = downloadLatestColdWalletFromGoogleDrive(token)
-                            statusMessage = dl.fold(
-                                onSuccess = { raw ->
-                                    val obj = runCatching { JSONObject(raw) }.getOrNull()
-                                    val wName = obj?.optString("name", "Main_Wallet_Cold_1") ?: "Main_Wallet_Cold_1"
-                                    "Imported $wName from Google Drive!"
-                                },
-                                onFailure = { e -> e.localizedMessage ?: "Drive import failed." }
-                            )
+                            dl.onSuccess { raw ->
+                                onImportTrustWalletV3(raw, walletPin) { res ->
+                                    statusMessage = res.fold(
+                                        onSuccess = { it },
+                                        onFailure = { e -> e.localizedMessage ?: "Decrypt/Import failed." }
+                                    )
+                                }
+                            }.onFailure { e ->
+                                statusMessage = e.localizedMessage ?: "Drive download failed."
+                            }
                         }
                     },
                     enabled = !isBusy,
