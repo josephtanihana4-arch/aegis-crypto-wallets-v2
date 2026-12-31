@@ -21,7 +21,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,18 +38,140 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CreatePasswordRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetPasswordOption
+import androidx.credentials.PasswordCredential
 import com.aegis.wallet.ui.components.StatusPill
 import com.aegis.wallet.ui.theme.AegisColors
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.OAuthCredential
 import com.google.firebase.auth.OAuthProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.security.SecureRandom
+
+object HotDrivePasskeySession {
+    @Volatile
+    var googleAccessToken: String? = null
+    @Volatile
+    var activePasskeySecret: String? = null
+}
+
+private fun generate256BitPasskey(): String {
+    val bytes = ByteArray(32)
+    SecureRandom().nextBytes(bytes)
+    return "aegis_pk_" + bytes.joinToString("") { "%02x".format(it) }
+}
+
+private fun findOrCreateAegisFolder(
+    client: OkHttpClient,
+    accessToken: String
+): String? {
+    val qReq = Request.Builder()
+        .url("https://www.googleapis.com/drive/v3/files?q=name%3D'AegisWallet'%20and%20mimeType%3D'application%2Fvnd.google-apps.folder'%20and%20trashed%3Dfalse&pageSize=1&fields=files(id)")
+        .header("Authorization", "Bearer $accessToken")
+        .get()
+        .build()
+    val existingId = client.newCall(qReq).execute().use { resp ->
+        if (!resp.isSuccessful) null else {
+            val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("files")
+            if (arr != null && arr.length() > 0) arr.getJSONObject(0).optString("id", "").takeIf { it.isNotBlank() } else null
+        }
+    }
+    if (existingId != null) return existingId
+
+    val createBody = JSONObject()
+        .put("name", "AegisWallet")
+        .put("mimeType", "application/vnd.google-apps.folder")
+        .toString()
+    val cReq = Request.Builder()
+        .url("https://www.googleapis.com/drive/v3/files?fields=id")
+        .header("Authorization", "Bearer $accessToken")
+        .post(createBody.toRequestBody("application/json; charset=UTF-8".toMediaType()))
+        .build()
+    return client.newCall(cReq).execute().use { resp ->
+        if (!resp.isSuccessful) null else JSONObject(resp.body?.string().orEmpty()).optString("id", "").takeIf { it.isNotBlank() }
+    }
+}
+
+private suspend fun uploadHotWalletToGoogleDrive(
+    accessToken: String,
+    fileName: String,
+    jsonContent: String
+): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+        val client = OkHttpClient()
+        val folderId = runCatching { findOrCreateAegisFolder(client, accessToken) }.getOrNull()
+
+        val uploadReq = Request.Builder()
+            .url("https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id")
+            .header("Authorization", "Bearer $accessToken")
+            .post(jsonContent.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+
+        val fileId = client.newCall(uploadReq).execute().use { resp ->
+            val respText = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Google Drive upload failed (HTTP ${resp.code}): $respText")
+            JSONObject(respText).optString("id", "").ifBlank { error("Google Drive did not return a file ID.") }
+        }
+
+        val metaJson = JSONObject().put("name", fileName).toString()
+        val parentQuery = if (!folderId.isNullOrBlank()) "&addParents=$folderId" else ""
+        val patchReq = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files/$fileId?fields=id,name$parentQuery")
+            .header("Authorization", "Bearer $accessToken")
+            .patch(metaJson.toRequestBody("application/json; charset=UTF-8".toMediaType()))
+            .build()
+        client.newCall(patchReq).execute().use { /* rename & move into AegisWallet folder */ }
+
+        fileId
+    }
+}
+
+private suspend fun downloadLatestHotWalletFromGoogleDrive(
+    accessToken: String
+): Result<String> = withContext(Dispatchers.IO) {
+    runCatching {
+        val client = OkHttpClient()
+        val listReq = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files?q=name%20contains%20'Main_Wallet'%20and%20trashed%3Dfalse&orderBy=modifiedTime%20desc&pageSize=1&fields=files(id,name)")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        val fileId = client.newCall(listReq).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Google Drive list failed (HTTP ${resp.code}): $text")
+            val files = JSONObject(text).optJSONArray("files")
+            if (files == null || files.length() == 0) error("No Main_Wallet_1 file found in Google Drive yet.")
+            files.getJSONObject(0).getString("id")
+        }
+
+        val dlReq = Request.Builder()
+            .url("https://www.googleapis.com/drive/v3/files/$fileId?alt=media")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        client.newCall(dlReq).execute().use { resp ->
+            val content = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("Google Drive download failed (HTTP ${resp.code}): $content")
+            content
+        }
+    }
+}
 
 /**
- * Full-screen Google Sign-In Gate that blocks wallet access until the user signs in
- * with their Google Account via Firebase Authentication (aegis-10f22).
+ * Full-screen Google Sign-In Gate with Google Drive transfer scope.
  */
 @Composable
 fun HotGoogleSignInGate(
@@ -101,7 +222,7 @@ fun HotGoogleSignInGate(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                StatusPill(text = "FIREBASE AUTH • LIVE", color = AegisColors.SolanaMint)
+                StatusPill(text = "GOOGLE + PASSKEY • LIVE", color = AegisColors.SolanaMint)
                 Text(
                     text = "Sign In to Aegis Hot Wallet",
                     style = MaterialTheme.typography.titleLarge,
@@ -110,7 +231,7 @@ fun HotGoogleSignInGate(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Sign in with your Google Account to unlock your wallet.",
+                    text = "Sign in with Google to transfer your wallet to Google Drive and remember your Passkey after reinstall.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = AegisColors.TextSecondary,
                     textAlign = TextAlign.Center
@@ -124,9 +245,13 @@ fun HotGoogleSignInGate(
                         }
                         isBusy = true
                         errorMessage = null
-                        val provider = OAuthProvider.newBuilder("google.com").build()
+                        val provider = OAuthProvider.newBuilder("google.com")
+                            .setScopes(listOf("https://www.googleapis.com/auth/drive.file"))
+                            .build()
                         auth.startActivityForSignInWithProvider(activity, provider)
                             .addOnSuccessListener { res ->
+                                HotDrivePasskeySession.googleAccessToken =
+                                    (res.credential as? OAuthCredential)?.accessToken
                                 currentUser = res.user ?: auth.currentUser
                                 isBusy = false
                             }
@@ -171,74 +296,84 @@ fun FirebaseGoogleSignInCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val auth = remember { runCatching { FirebaseAuth.getInstance() }.getOrNull() }
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     var currentUser by remember { mutableStateOf<FirebaseUser?>(auth?.currentUser) }
-    var walletPin by remember { mutableStateOf("") }
-    var walletPassword by remember { mutableStateOf("") }
-    var activeSection by remember { mutableStateOf(0) } // 0=Create & Lock, 1=Unlock File
     var isBusy by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
-    fun combinedSecret(): String = when {
-        walletPin.isNotBlank() && walletPassword.isNotBlank() -> "${walletPin.trim()}:${walletPassword.trim()}"
-        walletPassword.isNotBlank() -> walletPassword.trim()
-        else -> walletPin.trim()
-    }
-
-    val exportLocalWalletLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
-    ) { uri ->
-        if (uri != null) {
-            val secret = combinedSecret()
-            if (secret.isBlank()) {
-                statusMessage = "Enter your Wallet PIN and/or Encryption Password first."
-                return@rememberLauncherForActivityResult
-            }
+    fun runWithDriveToken(action: suspend (String) -> Unit) {
+        val existing = HotDrivePasskeySession.googleAccessToken
+        if (!existing.isNullOrBlank()) {
             isBusy = true
             scope.launch {
-                val exported = withContext(Dispatchers.Default) { onExportTrustWalletV3(secret) }
-                if (exported.isFailure) {
-                    statusMessage = exported.exceptionOrNull()?.localizedMessage ?: "Export failed (check PIN/Password)."
-                } else {
-                    val saved = runCatching {
-                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                            out.write(exported.getOrThrow().toByteArray(Charsets.UTF_8))
-                        } ?: error("Unable to open output stream.")
-                    }
-                    statusMessage = saved.fold(
-                        onSuccess = { "Encrypted & saved Main_Wallet_1 locally with your PIN + Password!" },
-                        onFailure = { e -> "Local save failed: ${e.localizedMessage}" }
-                    )
-                }
+                action(existing)
                 isBusy = false
             }
+            return
         }
+        if (auth == null || activity == null) {
+            statusMessage = "Firebase Auth unavailable."
+            return
+        }
+        isBusy = true
+        val provider = OAuthProvider.newBuilder("google.com")
+            .setScopes(listOf("https://www.googleapis.com/auth/drive.file"))
+            .build()
+        auth.startActivityForSignInWithProvider(activity, provider)
+            .addOnSuccessListener { res ->
+                val freshToken = (res.credential as? OAuthCredential)?.accessToken
+                HotDrivePasskeySession.googleAccessToken = freshToken
+                if (freshToken.isNullOrBlank()) {
+                    isBusy = false
+                    statusMessage = "Could not obtain Google Drive access token."
+                } else {
+                    scope.launch {
+                        action(freshToken)
+                        isBusy = false
+                    }
+                }
+            }
+            .addOnFailureListener { e ->
+                isBusy = false
+                statusMessage = e.localizedMessage ?: "Google Drive authorization failed."
+            }
     }
 
     val importLocalWalletLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            val secret = combinedSecret()
-            if (secret.isBlank()) {
-                statusMessage = "Enter your Wallet PIN and/or Encryption Password first, then tap Unlock Local File."
-                return@rememberLauncherForActivityResult
-            }
+        if (uri != null && activity != null) {
             isBusy = true
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            }.onSuccess { raw ->
-                onImportTrustWalletV3(raw, secret) { result ->
+            scope.launch {
+                val passkey = HotDrivePasskeySession.activePasskeySecret ?: runCatching {
+                    val req = GetCredentialRequest(listOf(GetPasswordOption()))
+                    val res = credentialManager.getCredential(activity, req)
+                    (res.credential as? PasswordCredential)?.password
+                }.getOrNull()
+                if (passkey.isNullOrBlank()) {
+                    isBusy = false
+                    statusMessage = "Select your saved Aegis Passkey to unlock this wallet file."
+                    return@launch
+                }
+                HotDrivePasskeySession.activePasskeySecret = passkey
+                val raw = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                }.getOrNull()
+                if (raw.isNullOrBlank()) {
+                    isBusy = false
+                    statusMessage = "Could not read selected wallet file."
+                    return@launch
+                }
+                onImportTrustWalletV3(raw, passkey) { result ->
                     isBusy = false
                     statusMessage = result.fold(
-                        onSuccess = { "Unlocked & restored wallet: $it" },
-                        onFailure = { e -> e.localizedMessage ?: "Unlock failed (check PIN/Password)." }
+                        onSuccess = { "Unlocked with Passkey: $it" },
+                        onFailure = { e -> e.localizedMessage ?: "Passkey unlock failed." }
                     )
                 }
-            }.onFailure { e ->
-                isBusy = false
-                statusMessage = "Could not read file: ${e.localizedMessage}"
             }
         }
     }
@@ -267,13 +402,13 @@ fun FirebaseGoogleSignInCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Trust Wallet V3 • Local Encrypted File",
+                text = "🔑 Passkey & Google Drive Sync",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = AegisColors.TextPrimary
             )
             StatusPill(
-                text = if (currentUser != null) "SIGNED IN" else "LIVE",
+                text = if (currentUser != null) "NO PIN • PASSKEY" else "LIVE",
                 color = if (currentUser != null) AegisColors.SolanaMint else AegisColors.BitcoinOrange
             )
         }
@@ -293,108 +428,142 @@ fun FirebaseGoogleSignInCard(
                     color = AegisColors.TextSecondary
                 )
             }
+            Text(
+                text = "No PIN or password needed. Create your cloud-synced Passkey so Aegis remembers you even after deleting & reinstalling the APK.",
+                style = MaterialTheme.typography.labelSmall,
+                color = AegisColors.TextSecondary
+            )
+
+            Button(
+                onClick = {
+                    if (activity == null) {
+                        statusMessage = "Activity unavailable."
+                        return@Button
+                    }
+                    val accountId = user.email?.takeIf { it.isNotBlank() } ?: "AegisHotWallet"
+                    isBusy = true
+                    scope.launch {
+                        val newPasskey = generate256BitPasskey()
+                        val saved = runCatching {
+                            credentialManager.createCredential(
+                                context = activity,
+                                request = CreatePasswordRequest(id = accountId, password = newPasskey)
+                            )
+                        }
+                        if (saved.isFailure) {
+                            isBusy = false
+                            statusMessage = "Passkey setup canceled: ${saved.exceptionOrNull()?.localizedMessage}"
+                            return@launch
+                        }
+                        HotDrivePasskeySession.activePasskeySecret = newPasskey
+                        isBusy = false
+                        runWithDriveToken { token ->
+                            val exported = withContext(Dispatchers.Default) {
+                                onExportTrustWalletV3(newPasskey)
+                            }
+                            if (exported.isFailure) {
+                                statusMessage = exported.exceptionOrNull()?.localizedMessage ?: "Wallet export failed."
+                                return@runWithDriveToken
+                            }
+                            val upload = uploadHotWalletToGoogleDrive(
+                                accessToken = token,
+                                fileName = "Main_Wallet_1",
+                                jsonContent = exported.getOrThrow()
+                            )
+                            statusMessage = upload.fold(
+                                onSuccess = { id -> "Passkey saved to Google & Main_Wallet_1 sent to Google Drive! File ID: $id" },
+                                onFailure = { e -> e.localizedMessage ?: "Drive transfer failed." }
+                            )
+                        }
+                    }
+                },
+                enabled = !isBusy,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AegisColors.SolanaMint,
+                    contentColor = Color(0xFF042214)
+                )
+            ) {
+                Text(
+                    text = if (isBusy) "Creating Passkey & Sending..." else "🔑 Create Passkey & Send to Google Drive",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Button(
+                onClick = {
+                    if (activity == null) {
+                        statusMessage = "Activity unavailable."
+                        return@Button
+                    }
+                    isBusy = true
+                    scope.launch {
+                        val retrieved = runCatching {
+                            val req = GetCredentialRequest(listOf(GetPasswordOption()))
+                            val res = credentialManager.getCredential(activity, req)
+                            (res.credential as? PasswordCredential)?.password
+                        }
+                        val passkey = retrieved.getOrNull()
+                        if (passkey.isNullOrBlank()) {
+                            isBusy = false
+                            statusMessage = retrieved.exceptionOrNull()?.localizedMessage
+                                ?: "No saved Aegis Passkey selected."
+                            return@launch
+                        }
+                        HotDrivePasskeySession.activePasskeySecret = passkey
+                        isBusy = false
+                        runWithDriveToken { token ->
+                            val dl = downloadLatestHotWalletFromGoogleDrive(token)
+                            dl.onSuccess { raw ->
+                                onImportTrustWalletV3(raw, passkey) { res ->
+                                    statusMessage = res.fold(
+                                        onSuccess = { "Passkey verified! Restored from Google Drive: $it" },
+                                        onFailure = { e -> e.localizedMessage ?: "Restore failed." }
+                                    )
+                                }
+                            }.onFailure { e ->
+                                statusMessage = e.localizedMessage ?: "Drive download failed."
+                            }
+                        }
+                    }
+                },
+                enabled = !isBusy,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AegisColors.ObsidianBg,
+                    contentColor = AegisColors.SolanaMint
+                )
+            ) {
+                Text(
+                    text = "🔓 Restore Wallet with Passkey (After Reinstall)",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val tabLabels = listOf("🔐 Create & Lock", "🔓 Unlock File")
-                tabLabels.forEachIndexed { idx, label ->
-                    val selected = activeSection == idx
-                    Button(
-                        onClick = { activeSection = idx },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (selected) AegisColors.SolanaMint else AegisColors.ObsidianBg,
-                            contentColor = if (selected) Color(0xFF042214) else AegisColors.TextPrimary
-                        )
-                    ) {
-                        Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            if (activeSection == 0) {
-                Text(
-                    text = "Create Trust Wallet V3 Encrypted PIN & Password",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AegisColors.SolanaMint,
-                    fontWeight = FontWeight.SemiBold
-                )
-                OutlinedTextField(
-                    value = walletPin,
-                    onValueChange = { walletPin = it },
-                    label = { Text("Create Wallet PIN (e.g. 6 digits)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = walletPassword,
-                    onValueChange = { walletPassword = it },
-                    label = { Text("Create Trust Wallet Encryption Password") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
-                    onClick = {
-                        val secret = combinedSecret()
-                        if (secret.isBlank()) {
-                            statusMessage = "Enter your Wallet PIN and Encryption Password above first."
-                            return@Button
-                        }
-                        exportLocalWalletLauncher.launch("Main_Wallet_1")
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AegisColors.SolanaMint,
-                        contentColor = Color(0xFF042214)
-                    )
-                ) {
-                    Text("💾 Save Encrypted Wallet File (Main_Wallet_1)", fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Text(
-                    text = "Unlock Wallet File with Same PIN & Password",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AegisColors.SolanaMint,
-                    fontWeight = FontWeight.SemiBold
-                )
-                OutlinedTextField(
-                    value = walletPin,
-                    onValueChange = { walletPin = it },
-                    label = { Text("Enter Wallet PIN") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = walletPassword,
-                    onValueChange = { walletPassword = it },
-                    label = { Text("Enter Trust Wallet Encryption Password") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Button(
+                OutlinedButton(
                     onClick = { importLocalWalletLauncher.launch(arrayOf("*/*")) },
                     enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AegisColors.SolanaMint,
-                        contentColor = Color(0xFF042214)
-                    )
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Text("🔓 Unlock Local Wallet File", fontWeight = FontWeight.Bold)
+                    Text("📂 Unlock Local File", style = MaterialTheme.typography.labelSmall)
                 }
-            }
-
-            OutlinedButton(
-                onClick = {
-                    auth?.signOut()
-                    currentUser = null
-                    statusMessage = "Signed out."
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Sign Out", style = MaterialTheme.typography.labelSmall)
+                OutlinedButton(
+                    onClick = {
+                        auth?.signOut()
+                        HotDrivePasskeySession.googleAccessToken = null
+                        HotDrivePasskeySession.activePasskeySecret = null
+                        currentUser = null
+                        statusMessage = "Signed out."
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Sign Out", style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
 
