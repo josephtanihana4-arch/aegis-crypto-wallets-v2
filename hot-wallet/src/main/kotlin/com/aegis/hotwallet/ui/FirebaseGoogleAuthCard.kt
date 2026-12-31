@@ -1,8 +1,6 @@
 package com.aegis.hotwallet.ui
 
 import android.app.Activity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,6 +63,8 @@ object HotDrivePasskeySession {
     var googleAccessToken: String? = null
     @Volatile
     var activePasskeySecret: String? = null
+    @Volatile
+    var activePasskeyOwnerName: String? = null
 }
 
 private fun generate256BitPasskey(): String {
@@ -152,7 +153,7 @@ private suspend fun downloadLatestHotWalletFromGoogleDrive(
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) error("Google Drive list failed (HTTP ${resp.code}): $text")
             val files = JSONObject(text).optJSONArray("files")
-            if (files == null || files.length() == 0) error("No Main_Wallet_1 file found in Google Drive yet.")
+            if (files == null || files.length() == 0) error("No Main_Wallet file found in Google Drive yet.")
             files.getJSONObject(0).getString("id")
         }
 
@@ -171,7 +172,7 @@ private suspend fun downloadLatestHotWalletFromGoogleDrive(
 }
 
 /**
- * Full-screen Google Sign-In Gate with Google Drive transfer scope.
+ * Full-screen Sign-In Gate with both Google Sign-In and Google Password Manager Passkey Sign-In.
  */
 @Composable
 fun HotGoogleSignInGate(
@@ -179,7 +180,9 @@ fun HotGoogleSignInGate(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val scope = rememberCoroutineScope()
     val auth = remember { runCatching { FirebaseAuth.getInstance() }.getOrNull() }
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     var currentUser by remember { mutableStateOf<FirebaseUser?>(auth?.currentUser) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -196,6 +199,29 @@ fun HotGoogleSignInGate(
     if (currentUser != null) {
         content()
         return
+    }
+
+    fun startGoogleSignIn() {
+        if (auth == null || activity == null) {
+            errorMessage = "Firebase Auth unavailable on this device."
+            return
+        }
+        isBusy = true
+        errorMessage = null
+        val provider = OAuthProvider.newBuilder("google.com")
+            .setScopes(listOf("https://www.googleapis.com/auth/drive.file"))
+            .build()
+        auth.startActivityForSignInWithProvider(activity, provider)
+            .addOnSuccessListener { res ->
+                HotDrivePasskeySession.googleAccessToken =
+                    (res.credential as? OAuthCredential)?.accessToken
+                currentUser = res.user ?: auth.currentUser
+                isBusy = false
+            }
+            .addOnFailureListener { e ->
+                isBusy = false
+                errorMessage = e.localizedMessage ?: "Google Sign-In failed."
+            }
     }
 
     Surface(
@@ -222,7 +248,7 @@ fun HotGoogleSignInGate(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                StatusPill(text = "GOOGLE + PASSKEY • LIVE", color = AegisColors.SolanaMint)
+                StatusPill(text = "GOOGLE PASSKEY • LIVE", color = AegisColors.SolanaMint)
                 Text(
                     text = "Sign In to Aegis Hot Wallet",
                     style = MaterialTheme.typography.titleLarge,
@@ -231,35 +257,14 @@ fun HotGoogleSignInGate(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Sign in with Google to transfer your wallet to Google Drive and remember your Passkey after reinstall.",
+                    text = "Every user gets their own unique BTC & SOL wallet address. Sign in with Google or your saved Google Password Manager Passkey.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = AegisColors.TextSecondary,
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Button(
-                    onClick = {
-                        if (auth == null || activity == null) {
-                            errorMessage = "Firebase Auth unavailable on this device."
-                            return@Button
-                        }
-                        isBusy = true
-                        errorMessage = null
-                        val provider = OAuthProvider.newBuilder("google.com")
-                            .setScopes(listOf("https://www.googleapis.com/auth/drive.file"))
-                            .build()
-                        auth.startActivityForSignInWithProvider(activity, provider)
-                            .addOnSuccessListener { res ->
-                                HotDrivePasskeySession.googleAccessToken =
-                                    (res.credential as? OAuthCredential)?.accessToken
-                                currentUser = res.user ?: auth.currentUser
-                                isBusy = false
-                            }
-                            .addOnFailureListener { e ->
-                                isBusy = false
-                                errorMessage = e.localizedMessage ?: "Google Sign-In failed."
-                            }
-                    },
+                    onClick = { startGoogleSignIn() },
                     enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(
@@ -270,6 +275,40 @@ fun HotGoogleSignInGate(
                     Text(
                         text = if (isBusy) "Signing In..." else "Sign in with Google",
                         fontWeight = FontWeight.Bold
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (activity == null) {
+                            errorMessage = "Activity unavailable."
+                            return@OutlinedButton
+                        }
+                        isBusy = true
+                        errorMessage = null
+                        scope.launch {
+                            val res = runCatching {
+                                val req = GetCredentialRequest(listOf(GetPasswordOption()))
+                                credentialManager.getCredential(activity, req).credential as? PasswordCredential
+                            }
+                            val cred = res.getOrNull()
+                            if (cred != null && cred.password.isNotBlank()) {
+                                HotDrivePasskeySession.activePasskeyOwnerName = cred.id
+                                HotDrivePasskeySession.activePasskeySecret = cred.password
+                                startGoogleSignIn()
+                            } else {
+                                isBusy = false
+                                errorMessage = res.exceptionOrNull()?.localizedMessage
+                                    ?: "No saved Google Passkey found yet. Sign in with Google first to create yours."
+                            }
+                        }
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "🔑 Sign in with Google Passkey",
+                        fontWeight = FontWeight.Bold,
+                        color = AegisColors.SolanaMint
                     )
                 }
                 if (!errorMessage.isNullOrBlank()) {
@@ -301,6 +340,14 @@ fun FirebaseGoogleSignInCard(
     val auth = remember { runCatching { FirebaseAuth.getInstance() }.getOrNull() }
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var currentUser by remember { mutableStateOf<FirebaseUser?>(auth?.currentUser) }
+    var passkeyName by remember(currentUser) {
+        mutableStateOf(
+            HotDrivePasskeySession.activePasskeyOwnerName
+                ?: currentUser?.displayName?.takeIf { it.isNotBlank() }
+                ?: currentUser?.email?.substringBefore("@")
+                ?: ""
+        )
+    }
     var isBusy by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
@@ -342,42 +389,6 @@ fun FirebaseGoogleSignInCard(
             }
     }
 
-    val importLocalWalletLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null && activity != null) {
-            isBusy = true
-            scope.launch {
-                val passkey = HotDrivePasskeySession.activePasskeySecret ?: runCatching {
-                    val req = GetCredentialRequest(listOf(GetPasswordOption()))
-                    val res = credentialManager.getCredential(activity, req)
-                    (res.credential as? PasswordCredential)?.password
-                }.getOrNull()
-                if (passkey.isNullOrBlank()) {
-                    isBusy = false
-                    statusMessage = "Select your saved Aegis Passkey to unlock this wallet file."
-                    return@launch
-                }
-                HotDrivePasskeySession.activePasskeySecret = passkey
-                val raw = runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
-                }.getOrNull()
-                if (raw.isNullOrBlank()) {
-                    isBusy = false
-                    statusMessage = "Could not read selected wallet file."
-                    return@launch
-                }
-                onImportTrustWalletV3(raw, passkey) { result ->
-                    isBusy = false
-                    statusMessage = result.fold(
-                        onSuccess = { "Unlocked with Passkey: $it" },
-                        onFailure = { e -> e.localizedMessage ?: "Passkey unlock failed." }
-                    )
-                }
-            }
-        }
-    }
-
     DisposableEffect(auth) {
         if (auth == null) return@DisposableEffect onDispose {}
         val listener = FirebaseAuth.AuthStateListener { fa ->
@@ -402,13 +413,13 @@ fun FirebaseGoogleSignInCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "🔑 Passkey & Google Drive Sync",
+                text = "🔑 Google Passkey & Drive Sync",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = AegisColors.TextPrimary
             )
             StatusPill(
-                text = if (currentUser != null) "NO PIN • PASSKEY" else "LIVE",
+                text = if (currentUser != null) "PASSKEY • LIVE" else "LIVE",
                 color = if (currentUser != null) AegisColors.SolanaMint else AegisColors.BitcoinOrange
             )
         }
@@ -428,10 +439,20 @@ fun FirebaseGoogleSignInCard(
                     color = AegisColors.TextSecondary
                 )
             }
-            Text(
-                text = "No PIN or password needed. Create your cloud-synced Passkey so Aegis remembers you even after deleting & reinstalling the APK.",
-                style = MaterialTheme.typography.labelSmall,
-                color = AegisColors.TextSecondary
+            if (btcAddress.isNotBlank() || solAddress.isNotBlank()) {
+                Text(
+                    text = "Unique Wallet • BTC: ${btcAddress.take(10)}… | SOL: ${solAddress.take(10)}…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AegisColors.SolanaMint
+                )
+            }
+
+            OutlinedTextField(
+                value = passkeyName,
+                onValueChange = { passkeyName = it },
+                label = { Text("Your Name for Google Passkey") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
 
             Button(
@@ -440,21 +461,25 @@ fun FirebaseGoogleSignInCard(
                         statusMessage = "Activity unavailable."
                         return@Button
                     }
-                    val accountId = user.email?.takeIf { it.isNotBlank() } ?: "AegisHotWallet"
+                    val ownerName = passkeyName.trim().ifBlank {
+                        user.displayName?.takeIf { it.isNotBlank() } ?: user.email ?: "Aegis User"
+                    }
+                    val safeFileSuffix = ownerName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24)
                     isBusy = true
                     scope.launch {
                         val newPasskey = generate256BitPasskey()
                         val saved = runCatching {
                             credentialManager.createCredential(
                                 context = activity,
-                                request = CreatePasswordRequest(id = accountId, password = newPasskey)
+                                request = CreatePasswordRequest(id = ownerName, password = newPasskey)
                             )
                         }
                         if (saved.isFailure) {
                             isBusy = false
-                            statusMessage = "Passkey setup canceled: ${saved.exceptionOrNull()?.localizedMessage}"
+                            statusMessage = "Passkey save canceled: ${saved.exceptionOrNull()?.localizedMessage}"
                             return@launch
                         }
+                        HotDrivePasskeySession.activePasskeyOwnerName = ownerName
                         HotDrivePasskeySession.activePasskeySecret = newPasskey
                         isBusy = false
                         runWithDriveToken { token ->
@@ -465,13 +490,14 @@ fun FirebaseGoogleSignInCard(
                                 statusMessage = exported.exceptionOrNull()?.localizedMessage ?: "Wallet export failed."
                                 return@runWithDriveToken
                             }
+                            val driveFileName = "Main_Wallet_$safeFileSuffix"
                             val upload = uploadHotWalletToGoogleDrive(
                                 accessToken = token,
-                                fileName = "Main_Wallet_1",
+                                fileName = driveFileName,
                                 jsonContent = exported.getOrThrow()
                             )
                             statusMessage = upload.fold(
-                                onSuccess = { id -> "Passkey saved to Google & Main_Wallet_1 sent to Google Drive! File ID: $id" },
+                                onSuccess = { id -> "Passkey '$ownerName' saved in Google Password Manager & $driveFileName sent to Google Drive! ID: $id" },
                                 onFailure = { e -> e.localizedMessage ?: "Drive transfer failed." }
                             )
                         }
@@ -485,7 +511,7 @@ fun FirebaseGoogleSignInCard(
                 )
             ) {
                 Text(
-                    text = if (isBusy) "Creating Passkey & Sending..." else "🔑 Create Passkey & Send to Google Drive",
+                    text = if (isBusy) "Saving Passkey & Sending..." else "🔑 Create Passkey & Send to Google Drive",
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -498,26 +524,32 @@ fun FirebaseGoogleSignInCard(
                     }
                     isBusy = true
                     scope.launch {
-                        val retrieved = runCatching {
-                            val req = GetCredentialRequest(listOf(GetPasswordOption()))
-                            val res = credentialManager.getCredential(activity, req)
-                            (res.credential as? PasswordCredential)?.password
+                        val existingSecret = HotDrivePasskeySession.activePasskeySecret
+                        val existingName = HotDrivePasskeySession.activePasskeyOwnerName
+                        val (ownerName, passkey) = if (!existingSecret.isNullOrBlank()) {
+                            (existingName ?: passkeyName) to existingSecret
+                        } else {
+                            val cred = runCatching {
+                                val req = GetCredentialRequest(listOf(GetPasswordOption()))
+                                credentialManager.getCredential(activity, req).credential as? PasswordCredential
+                            }.getOrNull()
+                            (cred?.id ?: "") to (cred?.password ?: "")
                         }
-                        val passkey = retrieved.getOrNull()
-                        if (passkey.isNullOrBlank()) {
+                        if (passkey.isBlank()) {
                             isBusy = false
-                            statusMessage = retrieved.exceptionOrNull()?.localizedMessage
-                                ?: "No saved Aegis Passkey selected."
+                            statusMessage = "No saved Google Passkey selected."
                             return@launch
                         }
+                        HotDrivePasskeySession.activePasskeyOwnerName = ownerName
                         HotDrivePasskeySession.activePasskeySecret = passkey
+                        if (ownerName.isNotBlank()) passkeyName = ownerName
                         isBusy = false
                         runWithDriveToken { token ->
                             val dl = downloadLatestHotWalletFromGoogleDrive(token)
                             dl.onSuccess { raw ->
                                 onImportTrustWalletV3(raw, passkey) { res ->
                                     statusMessage = res.fold(
-                                        onSuccess = { "Passkey verified! Restored from Google Drive: $it" },
+                                        onSuccess = { "Passkey '$ownerName' verified! Restored from Google Drive: $it" },
                                         onFailure = { e -> e.localizedMessage ?: "Restore failed." }
                                     )
                                 }
@@ -535,35 +567,24 @@ fun FirebaseGoogleSignInCard(
                 )
             ) {
                 Text(
-                    text = "🔓 Restore Wallet with Passkey (After Reinstall)",
+                    text = "🔓 Restore Wallet with Google Passkey",
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.labelSmall
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            OutlinedButton(
+                onClick = {
+                    auth?.signOut()
+                    HotDrivePasskeySession.googleAccessToken = null
+                    HotDrivePasskeySession.activePasskeySecret = null
+                    HotDrivePasskeySession.activePasskeyOwnerName = null
+                    currentUser = null
+                    statusMessage = "Signed out."
+                },
+                modifier = Modifier.fillMaxWidth()
             ) {
-                OutlinedButton(
-                    onClick = { importLocalWalletLauncher.launch(arrayOf("*/*")) },
-                    enabled = !isBusy,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("📂 Unlock Local File", style = MaterialTheme.typography.labelSmall)
-                }
-                OutlinedButton(
-                    onClick = {
-                        auth?.signOut()
-                        HotDrivePasskeySession.googleAccessToken = null
-                        HotDrivePasskeySession.activePasskeySecret = null
-                        currentUser = null
-                        statusMessage = "Signed out."
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Sign Out", style = MaterialTheme.typography.labelSmall)
-                }
+                Text("Sign Out", style = MaterialTheme.typography.labelSmall)
             }
         }
 
