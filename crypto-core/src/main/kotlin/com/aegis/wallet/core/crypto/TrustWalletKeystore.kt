@@ -111,45 +111,103 @@ object TrustWalletKeystore {
         require(password.isNotEmpty()) { "Password is required to decrypt wallet file" }
 
         val cipherName = extractJsonString(rawJson, "cipher") ?: "aes-128-ctr"
-        require(cipherName.equals("aes-128-ctr", ignoreCase = true)) {
-            "Unsupported cipher: $cipherName"
-        }
-        val ivHex = extractJsonString(rawJson, "iv") ?: error("Missing cipherparams.iv")
         val ciphertextHex = extractJsonString(rawJson, "ciphertext") ?: error("Missing crypto.ciphertext")
         val kdfName = extractJsonString(rawJson, "kdf") ?: "scrypt"
         val saltHex = extractJsonString(rawJson, "salt") ?: error("Missing kdfparams.salt")
-        val expectedMacHex = extractJsonString(rawJson, "mac") ?: error("Missing crypto.mac")
         val dkLen = extractJsonInt(rawJson, "dklen") ?: 32
 
         val salt = saltHex.fromHex()
-        val iv = ivHex.fromHex()
         val ciphertext = ciphertextHex.fromHex()
 
-        val derivedKey = if (kdfName.equals("pbkdf2", ignoreCase = true)) {
-            val c = extractJsonInt(rawJson, "c") ?: 262144
-            val spec = javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt, c, dkLen * 8)
-            javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        } else {
-            val n = extractJsonInt(rawJson, "n") ?: 4096
-            val r = extractJsonInt(rawJson, "r") ?: 8
-            val p = extractJsonInt(rawJson, "p") ?: 6
-            SCrypt.generate(password.toByteArray(Charsets.UTF_8), salt, n, r, p, dkLen)
+        val derivedKey = when {
+            kdfName.equals("argon2id", ignoreCase = true) -> {
+                val kdfSection = rawJson.substringAfter("kdfparams", rawJson)
+                val parsedVer = extractJsonInt(kdfSection, "version")
+                val version = if (parsedVer != null && parsedVer >= 16) parsedVer else org.bouncycastle.crypto.params.Argon2Parameters.ARGON2_VERSION_13
+                val memory = extractJsonInt(rawJson, "memory") ?: 65536
+                val iterations = extractJsonInt(rawJson, "iterations") ?: 3
+                val parallelism = extractJsonInt(rawJson, "parallelism") ?: 1
+                val params = org.bouncycastle.crypto.params.Argon2Parameters.Builder(
+                    org.bouncycastle.crypto.params.Argon2Parameters.ARGON2_id
+                )
+                    .withVersion(version)
+                    .withMemoryAsKB(memory)
+                    .withIterations(iterations)
+                    .withParallelism(parallelism)
+                    .withSalt(salt)
+                    .build()
+                val gen = org.bouncycastle.crypto.generators.Argon2BytesGenerator()
+                gen.init(params)
+                ByteArray(dkLen).also { out ->
+                    gen.generateBytes(password.toByteArray(Charsets.UTF_8), out, 0, out.size)
+                }
+            }
+            kdfName.equals("pbkdf2", ignoreCase = true) -> {
+                val c = extractJsonInt(rawJson, "c") ?: 262144
+                val spec = javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt, c, dkLen * 8)
+                javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            }
+            else -> {
+                val n = extractJsonInt(rawJson, "n") ?: 4096
+                val r = extractJsonInt(rawJson, "r") ?: 8
+                val p = extractJsonInt(rawJson, "p") ?: 6
+                SCrypt.generate(password.toByteArray(Charsets.UTF_8), salt, n, r, p, dkLen)
+            }
         }
-        val encKey = derivedKey.copyOfRange(0, 16)
-        val macKey = derivedKey.copyOfRange(16, 32)
 
-        val keccakMacHex = computeKeccakMac(macKey, ciphertext).toHex()
-        val sha256MacHex = computeSha256Mac(macKey, ciphertext).toHex()
-        require(
-            keccakMacHex.equals(expectedMacHex, ignoreCase = true) ||
-                sha256MacHex.equals(expectedMacHex, ignoreCase = true)
+        val plaintextRaw = if (cipherName.equals("aes-256-gcm", ignoreCase = true) ||
+            cipherName.equals("aes-128-gcm", ignoreCase = true)
         ) {
-            "Wrong password or corrupted Trust Wallet file (MAC mismatch)"
+            val nonceHex = extractJsonString(rawJson, "nonce")
+                ?: extractJsonString(rawJson, "iv")
+                ?: error("Missing cipherparams.nonce / cipherparams.iv")
+            val tagHex = extractJsonString(rawJson, "tag") ?: ""
+            val nonce = nonceHex.fromHex()
+            val tag = if (tagHex.isNotBlank()) tagHex.fromHex() else ByteArray(0)
+            val combined = if (tag.isNotEmpty()) ciphertext + tag else ciphertext
+            val keyLen = if (cipherName.equals("aes-128-gcm", ignoreCase = true)) 16 else 32
+            val gcmKey = derivedKey.copyOfRange(0, minOf(keyLen, derivedKey.size))
+            val gcmCipher = Cipher.getInstance("AES/GCM/NoPadding")
+            gcmCipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(gcmKey, "AES"),
+                javax.crypto.spec.GCMParameterSpec(128, nonce)
+            )
+            gcmCipher.doFinal(combined).toString(Charsets.UTF_8).trim()
+        } else {
+            require(cipherName.equals("aes-128-ctr", ignoreCase = true)) {
+                "Unsupported cipher: $cipherName"
+            }
+            val ivHex = extractJsonString(rawJson, "iv")
+                ?: extractJsonString(rawJson, "nonce")
+                ?: error("Missing cipherparams.iv")
+            val expectedMacHex = extractJsonString(rawJson, "mac") ?: error("Missing crypto.mac")
+            val iv = ivHex.fromHex()
+            val encKey = derivedKey.copyOfRange(0, 16)
+            val macKey = derivedKey.copyOfRange(16, 32)
+
+            val keccakMacHex = computeKeccakMac(macKey, ciphertext).toHex()
+            val sha256MacHex = computeSha256Mac(macKey, ciphertext).toHex()
+            require(
+                keccakMacHex.equals(expectedMacHex, ignoreCase = true) ||
+                    sha256MacHex.equals(expectedMacHex, ignoreCase = true)
+            ) {
+                "Wrong password or corrupted Trust Wallet file (MAC mismatch)"
+            }
+
+            val cipher = Cipher.getInstance("AES/CTR/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(encKey, "AES"), IvParameterSpec(iv))
+            cipher.doFinal(ciphertext).toString(Charsets.UTF_8).trim()
         }
 
-        val cipher = Cipher.getInstance("AES/CTR/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(encKey, "AES"), IvParameterSpec(iv))
-        val plaintext = cipher.doFinal(ciphertext).toString(Charsets.UTF_8).trim()
+        val plaintext = if (plaintextRaw.startsWith("{")) {
+            extractJsonString(plaintextRaw, "mnemonic")
+                ?: extractJsonString(plaintextRaw, "seedPhrase")
+                ?: extractJsonString(plaintextRaw, "phrase")
+                ?: plaintextRaw
+        } else {
+            plaintextRaw
+        }.trim()
         require(plaintext.isNotEmpty()) { "Decrypted mnemonic is empty" }
 
         val name = extractJsonString(rawJson, "name") ?: "Main_Wallet_1"
