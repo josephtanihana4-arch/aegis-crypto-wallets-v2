@@ -22,6 +22,18 @@
   <string>58</string>
   <key>LSRequiresIPhoneOS</key>
   <true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>com.company.appuser</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>com.company.appuser</string>
+        <string>aegiswallet</string>
+      </array>
+    </dict>
+  </array>
   <key>UIDeviceFamily</key>
   <array>
     <integer>1</integer>

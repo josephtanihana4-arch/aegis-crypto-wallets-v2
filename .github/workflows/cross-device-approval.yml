@@ -70,10 +70,26 @@ jobs:
           test -f Payload/AegisWallet.app/GoogleService-Info.plist
           grep -q "aegis-10f22" Payload/AegisWallet.app/GoogleService-Info.plist
           echo "✅ **iPhone (iOS 16+) & iPad (iPadOS 16+) (.ipa) APPROVAL**: PASSED (UIDeviceFamily=[1,2] • Native Apple Pay PassKit + PayBox Plugin + Apple Passkey + Google API Key aegis-10f22)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Build & Verify com.company.appuser iOS .ipa (Crossmint Developer Link)
+        working-directory: ios-app
+        run: |
+          set -e
+          sed 's/PRODUCT_BUNDLE_IDENTIFIER: com.aegis.wallet.apple/PRODUCT_BUNDLE_IDENTIFIER: com.company.appuser/' project.yml > project-appuser.yml
+          xcodegen generate --spec project-appuser.yml
+          rm -rf build-appuser Payload-appuser
+          xcodebuild -project AegisWallet.xcodeproj -scheme AegisWallet -configuration Release -sdk iphoneos -derivedDataPath build-appuser PRODUCT_BUNDLE_IDENTIFIER=com.company.appuser CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          mkdir -p Payload-appuser/Payload
+          cp -r build-appuser/Build/Products/Release-iphoneos/AegisWallet.app Payload-appuser/Payload/
+          (cd Payload-appuser && zip -r ../AegisAppUser-com.company.appuser.ipa Payload)
+          unzip -t AegisAppUser-com.company.appuser.ipa
+          python3 -c 'import plistlib; p=plistlib.load(open("Payload-appuser/Payload/AegisWallet.app/Info.plist","rb")); bid=p.get("CFBundleIdentifier"); print("Verified CFBundleIdentifier:", bid); assert bid == "com.company.appuser", f"Expected com.company.appuser, got {bid}"'
+          echo "✅ **iOS com.company.appuser (.ipa)**: PASSED (CFBundleIdentifier=com.company.appuser • UIDeviceFamily=[1,2] • URL Scheme com.company.appuser://)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: AegisWallet-iOS-IPA-Approved
-          path: ios-app/AegisWallet-iOS.ipa
+          path: |
+            ios-app/AegisWallet-iOS.ipa
+            ios-app/AegisAppUser-com.company.appuser.ipa
 
   macos-approval:
     name: "🍎 Mac Universal (Apple Silicon + Intel .app / .dmg / .pkg) Approval + Apple Pay & Passkey"

@@ -3,7 +3,12 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
-    id("com.google.gms.google-services")
+    id("com.google.gms.google-services") apply false
+}
+
+val overrideAppId = (project.findProperty("overrideApplicationId") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+if (overrideAppId == null) {
+    apply(plugin = "com.google.gms.google-services")
 }
 
 android {
@@ -11,11 +16,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.aegis.hotwallet"
+        applicationId = overrideAppId ?: "com.aegis.hotwallet"
         minSdk = 26
         targetSdk = 35
-        versionCode = 53
-        versionName = "1.48.0"
+        versionCode = 57
+        versionName = "1.58.0"
 
         val defaultPmgKey = (System.getenv("PAYMEGATE_API_KEY") ?: "")
             .replace("\\", "\\\\")
