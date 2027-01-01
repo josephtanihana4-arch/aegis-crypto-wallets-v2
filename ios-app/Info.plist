@@ -17,9 +17,9 @@
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.54.0</string>
+  <string>1.55.0</string>
   <key>CFBundleVersion</key>
-  <string>57</string>
+  <string>58</string>
   <key>LSRequiresIPhoneOS</key>
   <true/>
   <key>UIDeviceFamily</key>
@@ -29,6 +29,8 @@
   </array>
   <key>UIRequiresFullScreen</key>
   <false/>
+  <key>NSCameraUsageDescription</key>
+  <string>Aegis Wallet uses the camera for square Bitcoin, Solana, and Air-Gap Cold Vault QR code scanning.</string>
   <key>NSFaceIDUsageDescription</key>
   <string>Aegis Wallet uses Face ID, Touch ID, and Apple Passkey Manager to create and unlock your crypto wallet Passkey across iPhone, iPad, and Mac.</string>
   <key>UIApplicationSceneManifest</key>

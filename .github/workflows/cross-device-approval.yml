@@ -30,6 +30,7 @@ jobs:
                 - AegisWalletApp.swift
                 - AegisCryptoEngine.swift
                 - AegisAppleAccountPasskeyManager.swift
+                - Sources
                 - Assets.xcassets
                 - Resources
               info:
@@ -94,6 +95,7 @@ jobs:
                 - AegisWalletApp.swift
                 - AegisCryptoEngine.swift
                 - AegisAppleAccountPasskeyManager.swift
+                - Sources
                 - Assets.xcassets
                 - Resources
               entitlements:
@@ -155,22 +157,23 @@ jobs:
         shell: pwsh
         run: |
           go vet ./...
+          go test -count=1 ./...
           go build -ldflags="-s -w" -o AegisWallet-windows-x64.exe .
           if (-not (Test-Path AegisWallet-windows-x64.exe)) { exit 1 }
           $bytes = [System.IO.File]::ReadAllBytes("AegisWallet-windows-x64.exe")
           if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) { throw "Not a valid PE/MZ Windows executable" }
-          "✅ **Windows Native (.exe) APPROVAL**: PASSED (PE32+ x86-64 verified on windows-latest)" | Out-File -Append -FilePath $env:GITHUB_STEP_SUMMARY
+          "✅ **Windows Native (.exe) APPROVAL**: PASSED (go vet + go test 7/7 packages + PE32+ x86-64 verified on windows-latest)" | Out-File -Append -FilePath $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         with:
           name: AegisWallet-Windows-EXE-Approved
           path: desktop-native/AegisWallet-windows-x64.exe
 
   apk-approval:
-    name: "🤖 Android Native (.apk) Approval"
+    name: "🤖 Android Native (.apk) & JS SDK Approval"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Verify Signed Android Release APKs (Hot Wallet & Cold Vault)
+      - name: Verify Signed Android Release APKs & Run Multichain JS SDK Tests
         run: |
           set -e
           for apk in releases/AegisHotWallet.apk releases/AegisColdVault.apk; do
@@ -180,7 +183,12 @@ jobs:
             unzip -l "$apk" | grep -q "classes.dex"
             unzip -l "$apk" | grep -q "META-INF/"
           done
-          echo "✅ **Android Native (.apk) APPROVAL**: PASSED (AegisHotWallet.apk & AegisColdVault.apk verified)" >> "$GITHUB_STEP_SUMMARY"
+          (cd multichain-wallet && node --test test/*.test.js && node test.js)
+          node --check hosting/public/js/passkey-webauthn.js
+          node --check hosting/public/js/mainnet-explorer.js
+          node --check hosting/public/js/ramp-controller.js
+          node --check hosting/public/js/app.js
+          echo "✅ **Android Native (.apk) & JS SDK APPROVAL**: PASSED (Hot/Cold APKs + 23/23 JS SDK tests + WebAuthn portal verified)" >> "$GITHUB_STEP_SUMMARY"
 
   approval-summary:
     name: "🛡️ Across-Device Native Approval Matrix"

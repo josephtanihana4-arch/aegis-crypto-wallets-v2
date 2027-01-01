@@ -66,6 +66,7 @@ jobs:
                 - AegisWalletApp.swift
                 - AegisCryptoEngine.swift
                 - AegisAppleAccountPasskeyManager.swift
+                - Sources
                 - Assets.xcassets
                 - Resources
               info:

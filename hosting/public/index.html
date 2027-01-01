@@ -2,21 +2,178 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Aegis Crypto Wallets — Apple Passkey Relying Party</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0b1020; color: #e2e8f0; display: flex; min-height: 100vh; align-items: center; justify-content: center; margin: 0; padding: 24px; }
-    .card { max-width: 560px; background: #131c31; border: 1px solid #263455; border-radius: 16px; padding: 28px; }
-    h1 { margin-top: 0; font-size: 22px; }
-    code { background: #0b1020; padding: 2px 6px; border-radius: 6px; color: #38bdf8; }
-    a { color: #38bdf8; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#070b14" />
+  <title>Aegis Crypto Wallets — Passkey Relying Party &amp; Mainnet Portal</title>
+  <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="card">
-    <h1>🛡️⚡ Aegis Crypto Wallets</h1>
-    <p>Official WebCredentials Relying Party host for <strong>Apple Passkey Manager</strong> (iPhone, iPad, macOS) &amp; <strong>Sign in with Apple + Google API Key</strong> (Firebase Project <code>aegis-10f22</code>).</p>
-    <p>Apple App Site Association endpoint: <a href="/.well-known/apple-app-site-association"><code>/.well-known/apple-app-site-association</code></a></p>
-  </div>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="28" height="28" fill="none">
+            <path d="M18 2L31 7.5V17.8C31 25.4 25.5 31.8 18 34C10.5 31.8 5 25.4 5 17.8V7.5L18 2Z" stroke="#22d3ee" stroke-width="2.2" fill="#0d172a"/>
+            <path d="M19.5 9.5L12.5 19.2H18L16.5 26.5L23.5 16.8H18L19.5 9.5Z" fill="#f59e0b"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">Aegis Crypto Wallets</h1>
+          <p class="brand-sub">RP <code id="rp-host-badge">aegis-10f22.web.app</code> · <code>aegis-10f22</code></p>
+        </div>
+      </div>
+      <div class="header-meta">
+        <div class="ticker-strip" aria-live="polite"><span><strong>BTC</strong> <span id="ticker-btc">--</span></span><span class="ticker-sep">·</span><span><strong>SOL</strong> <span id="ticker-sol">--</span></span></div>
+        <span class="device-pill" id="device-pill">Detecting…</span>
+        <a class="aasa-link" href="/.well-known/apple-app-site-association" target="_blank" rel="noopener">AASA JSON</a>
+      </div>
+    </div>
+    <nav class="tab-bar" role="tablist">
+      <button class="tab-btn active" role="tab" aria-selected="true" data-tab="passkey">Passkey &amp; Vault</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="explorer">Explorer</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="ramp">20-Method Ramp</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="airgap">Air-Gap &amp; URI</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="downloads">Downloads</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="panel active" id="panel-passkey" role="tabpanel">
+      <div class="panel-header">
+        <div><h2>Apple Ecosystem &amp; WebAuthn Passkey Manager</h2><p class="muted">Live WebAuthn (<code>navigator.credentials.create</code> / <code>get</code>) synced via Apple Passwords &amp; iCloud Keychain.</p></div>
+        <span class="status-badge" id="webauthn-support-badge">Checking…</span>
+      </div>
+      <div class="grid-2">
+        <article class="card">
+          <h3>Passkey Registration &amp; Sign-In</h3>
+          <div class="field-row"><label for="pk-display-name">Display Name</label><input id="pk-display-name" type="text" placeholder="Alex — Aegis Vault" autocomplete="name" /></div>
+          <div class="field-row"><label for="pk-username">Account Handle</label><input id="pk-username" type="text" placeholder="alex@aegis.wallet" autocomplete="username webauthn" /></div>
+          <div class="field-row"><label for="pk-rp-id">Relying Party ID</label><input id="pk-rp-id" type="text" placeholder="aegis-10f22.web.app" /></div>
+          <div class="btn-group">
+            <button class="btn btn-primary" id="btn-pk-register" type="button">Create Passkey</button>
+            <button class="btn btn-gold" id="btn-pk-authenticate" type="button">Sign In</button>
+            <button class="btn btn-ghost" id="btn-pk-clear" type="button">Clear</button>
+          </div>
+          <div class="status-box" id="pk-status" role="status">Ready for HTTPS / localhost WebAuthn authenticators.</div>
+          <div class="sub-section"><h4>Registered Passkeys</h4><div id="pk-registry-list" class="list-stack"></div></div>
+        </article>
+        <article class="card">
+          <h3>AES-256-GCM Local Vault &amp; Apple JWT</h3>
+          <p class="muted small">PBKDF2-HMAC-SHA256 (210k) + AES-256-GCM via <code>SubtleCrypto</code>. Zero server upload.</p>
+          <div class="field-row"><label for="vault-secret-input">Vault Secret / Watch Payload</label><textarea id="vault-secret-input" rows="3"></textarea></div>
+          <div class="field-row"><label for="vault-pass-input">Local Passphrase</label><input id="vault-pass-input" type="password" autocomplete="new-password" /></div>
+          <div class="btn-group">
+            <button class="btn btn-primary" id="btn-vault-encrypt" type="button">Encrypt</button>
+            <button class="btn btn-secondary" id="btn-vault-decrypt" type="button">Decrypt</button>
+          </div>
+          <div class="field-row"><label for="vault-envelope-output">AES-256-GCM Envelope</label><textarea id="vault-envelope-output" rows="4" class="mono"></textarea></div>
+          <hr class="divider" />
+          <div class="field-row"><label for="apple-jwt-input">Sign in with Apple JWT</label><input id="apple-jwt-input" type="text" class="mono" placeholder="eyJhbGciOiJSUzI1NiIsImtpZCI6..." /></div>
+          <button class="btn btn-ghost" id="btn-inspect-jwt" type="button">Inspect JWT Claims</button>
+          <pre class="code-out" id="apple-jwt-output">Validates iss, aud (com.aegis.wallet.apple), exp, and nonce hash locally.</pre>
+        </article>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-explorer" role="tabpanel" hidden>
+      <div class="panel-header">
+        <div><h2>Live Bitcoin &amp; Solana Mainnet Explorer</h2><p class="muted">Mempool.space, Blockstream, Blockchain.com, Solana JSON-RPC 2.0 &amp; CoinGecko.</p></div>
+        <button class="btn btn-ghost" id="btn-refresh-network" type="button">Refresh Stats</button>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-card"><span class="stat-label">BTC / USD</span><strong class="stat-val" id="stat-btc-usd">--</strong><span class="stat-sub" id="stat-btc-chg">CoinGecko</span></div>
+        <div class="stat-card"><span class="stat-label">SOL / USD</span><strong class="stat-val" id="stat-sol-usd">--</strong><span class="stat-sub" id="stat-sol-chg">CoinGecko</span></div>
+        <div class="stat-card"><span class="stat-label">BTC Fee</span><strong class="stat-val" id="stat-btc-fees">--</strong><span class="stat-sub" id="stat-btc-height">Tip --</span></div>
+        <div class="stat-card"><span class="stat-label">SOL Slot</span><strong class="stat-val" id="stat-sol-slot">--</strong><span class="stat-sub">Mainnet-Beta</span></div>
+      </div>
+      <article class="card">
+        <form id="explorer-form" class="search-form">
+          <select id="explorer-chain"><option value="auto">Auto (BTC / SOL)</option><option value="btc">Bitcoin Mainnet</option><option value="sol">Solana Mainnet-Beta</option></select>
+          <input id="explorer-address" type="text" class="mono" placeholder="bc1q..., bc1p..., 1..., 3... or Solana address" required />
+          <button class="btn btn-primary" type="submit">Lookup</button>
+        </form>
+        <div class="quick-samples">
+          <span class="muted small">Samples:</span>
+          <button type="button" class="chip-btn" data-sample-addr="bc1qgdjqv0av3q56jvd82tkdjpy7gdp9ut8tlqmgrpmv24sq90ecnvqqjwvw97">BTC SegWit</button>
+          <button type="button" class="chip-btn" data-sample-addr="1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa">BTC Genesis</button>
+          <button type="button" class="chip-btn" data-sample-addr="So11111111111111111111111111111111111111112">SOL Mint</button>
+        </div>
+        <div id="explorer-status" class="status-box">Enter a Mainnet BTC or SOL address to inspect live balance and transactions.</div>
+        <div id="explorer-result" class="explorer-result" hidden></div>
+      </article>
+    </section>
+
+    <section class="panel" id="panel-ramp" role="tabpanel" hidden>
+      <div class="panel-header">
+        <div><h2>20-Method On-Ramp &amp; Off-Ramp</h2><p class="muted">PayMeGate Public Relay, MoonPay Buy/Sell, and ChangeNOW live quotes.</p></div>
+        <div class="btn-group">
+          <button class="btn btn-ghost" id="btn-relay-health" type="button">Relay Health</button>
+          <button class="btn btn-ghost" id="btn-relay-methods" type="button">Sync 20 Methods</button>
+        </div>
+      </div>
+      <article class="card">
+        <div class="card-head-row"><h3>PayMeGate 20 Payment Methods</h3><span class="status-badge" id="relay-health-badge">Relay Ready</span></div>
+        <div class="chips-grid" id="payment-methods-grid"></div>
+        <div class="grid-3 mt-16">
+          <div class="field-row"><label for="ramp-amount">Amount</label><input id="ramp-amount" type="number" min="5" step="0.01" value="50.00" /></div>
+          <div class="field-row"><label for="ramp-currency">Currency</label><select id="ramp-currency"><option>USD</option><option>EUR</option><option>GBP</option><option>CAD</option><option>AUD</option></select></div>
+          <div class="field-row"><label for="ramp-asset">Asset</label><select id="ramp-asset"><option value="BTC">Bitcoin (BTC)</option><option value="SOL">Solana (SOL)</option></select></div>
+        </div>
+        <div class="field-row"><label for="ramp-wallet-address">BTC / SOL Receiving or Refund Address</label><input id="ramp-wallet-address" type="text" class="mono" placeholder="bc1q... or Solana Base58 address" /></div>
+        <div class="btn-group">
+          <button class="btn btn-primary" id="btn-paymegate-order" type="button">PayMeGate Checkout</button>
+          <button class="btn btn-secondary" id="btn-moonpay-buy" type="button">MoonPay Buy</button>
+          <button class="btn btn-gold" id="btn-moonpay-sell" type="button">MoonPay Sell</button>
+          <button class="btn btn-ghost" id="btn-changenow-quote" type="button">ChangeNOW Quote</button>
+        </div>
+        <div id="ramp-output" class="status-box">Select methods above or launch MoonPay / ChangeNOW.</div>
+      </article>
+    </section>
+
+    <section class="panel" id="panel-airgap" role="tabpanel" hidden>
+      <div class="panel-header">
+        <div><h2>Air-Gap QR Verifier, BIP-21 / Solana Pay &amp; Fee Policy</h2><p class="muted">Offline <code>AEGIS-*</code>, <code>AEGISF2:</code> CRC32/SHA-256, BIP-174 PSBT, and <code>$0.0001 USD</code> dust/rent checks.</p></div>
+      </div>
+      <div class="grid-2">
+        <article class="card">
+          <h3>Air-Gap QR &amp; PSBT Inspector</h3>
+          <div class="field-row"><label for="airgap-input">Paste <code>AEGIS-*</code>, <code>AEGISF2:</code> frames, or Base64 PSBT</label><textarea id="airgap-input" rows="5" class="mono"></textarea></div>
+          <div class="btn-group">
+            <button class="btn btn-primary" id="btn-airgap-verify" type="button">Verify Payload</button>
+            <button class="btn btn-ghost" id="btn-airgap-frame-test" type="button">Test AEGISF2</button>
+          </div>
+          <pre class="code-out" id="airgap-output">Verifies CRC32, SHA-256 digest, and BIP-174 PSBT magic header offline.</pre>
+        </article>
+        <article class="card">
+          <h3>BIP-21 &amp; Solana Pay URI Validator</h3>
+          <div class="field-row"><label for="uri-input">Payment URI or Address</label><input id="uri-input" type="text" class="mono" placeholder="bitcoin:bc1q...?amount=0.01 or solana:..." /></div>
+          <button class="btn btn-secondary" id="btn-uri-parse" type="button">Validate URI</button>
+          <pre class="code-out" id="uri-output">Parses BIP-21 and Solana Pay URIs offline.</pre>
+          <hr class="divider" />
+          <h3>$0.0001 USD Fee Policy</h3>
+          <div class="grid-2">
+            <div class="field-row"><label for="fee-btc-price">BTC / USD</label><input id="fee-btc-price" type="number" value="95000" min="1" /></div>
+            <div class="field-row"><label for="fee-sol-price">SOL / USD</label><input id="fee-sol-price" type="number" value="185" min="0.01" step="0.01" /></div>
+          </div>
+          <button class="btn btn-ghost" id="btn-fee-calc" type="button">Evaluate Policy</button>
+          <pre class="code-out" id="fee-output">Checks 294-sat Bitcoin dust rule &amp; 890,880-lamport Solana rent exemption.</pre>
+        </article>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-downloads" role="tabpanel" hidden>
+      <div class="panel-header">
+        <div><h2>Native Downloads (<code>v1.54.0</code>)</h2><p class="muted">iPhone/iPad <code>.ipa</code>, Mac <code>.dmg</code>/<code>.pkg</code> (zero <code>.zip</code>), Android <code>.apk</code>, Windows <code>.exe</code> &amp; Linux.</p></div>
+        <span class="status-badge ok" id="recommended-build-badge">Recommended build</span>
+      </div>
+      <div class="downloads-grid" id="downloads-grid"></div>
+    </section>
+  </main>
+
+  <footer class="footer"><p>Aegis Crypto Wallets · <code>aegis-10f22.web.app</code> · WebAuthn + Web Crypto + Live Mainnet</p></footer>
+  <script defer src="/js/passkey-webauthn.js"></script>
+  <script defer src="/js/mainnet-explorer.js"></script>
+  <script defer src="/js/ramp-controller.js"></script>
+  <script defer src="/js/app.js"></script>
 </body>
 </html>

@@ -1,17 +1,28 @@
 {
   "name": "multichain-wallet",
-  "version": "1.0.0",
-  "description": "",
+  "version": "1.54.0",
+  "description": "Aegis Crypto Wallets production zero-dependency Bitcoin (BIP-39/32/84/143/173/174/340/350), Solana (SLIP-0010 Ed25519), Air-Gap QR, Trust Wallet V3 Keystore, Live Mainnet & Ramp/Passkey library",
   "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "keywords": [],
   "type": "commonjs",
-  "dependencies": {
-    "@solana/web3.js": "^3.2.1",
-    "bitcoinjs-lib": "^7.0.5",
-    "blockhash-core": "^0.1.0",
-    "multichain-crypto-wallet": "^0.2.10"
-  }
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "smoke": "node test.js"
+  },
+  "keywords": [
+    "bitcoin",
+    "solana",
+    "psbt",
+    "bip39",
+    "bip32",
+    "bech32m",
+    "secp256k1",
+    "webauthn",
+    "passkey",
+    "airgap",
+    "aegis-wallet"
+  ],
+  "license": "MIT"
 }

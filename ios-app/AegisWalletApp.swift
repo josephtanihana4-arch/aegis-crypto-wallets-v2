@@ -15,7 +15,7 @@ struct AegisWalletApp: App {
         WindowGroup {
             AegisWalletRootView()
                 #if os(macOS)
-                .frame(minWidth: 780, minHeight: 640)
+                .frame(minWidth: 820, minHeight: 660)
                 #endif
         }
     }
@@ -51,11 +51,15 @@ struct AegisNativeWebView: NSViewRepresentable {
 }
 #endif
 
-struct SquareQRCodeView: View {
-    let payload: String
+public struct SquareQRCodeView: View {
+    public let payload: String
     private let context = CIContext()
 
-    var body: some View {
+    public init(payload: String) {
+        self.payload = payload
+    }
+
+    public var body: some View {
         if let cgImage = renderQR(payload) {
             Image(decorative: cgImage, scale: 1.0)
                 .interpolation(.none)
@@ -82,34 +86,15 @@ struct SquareQRCodeView: View {
 
 struct AegisWalletRootView: View {
     @StateObject private var appleAuth = AegisAppleAccountPasskeyManager()
+    @StateObject private var viewModel = AegisWalletViewModel()
+    @StateObject private var security = AegisVaultSecurityEngine()
     @AppStorage("aegis_wallet_mode") private var walletMode = "HOT WALLET"
-
-    @State private var wallet: AegisCryptoEngine.WalletIdentity?
-    @State private var btcBalance: Double = 0.0
-    @State private var solBalance: Double = 0.0
-    @State private var btcUsdPrice: Double = 0.0
-    @State private var solUsdPrice: Double = 0.0
-    @State private var balanceStatus = "Tap Refresh for live Mainnet balances."
-
-    @State private var sendCoin = "BTC"
-    @State private var sendTo = ""
-    @State private var sendAmount = ""
-    @State private var sendDecision = "Enter recipient & amount to verify live balance approval."
-    @State private var coldUnsignedQr = ""
 
     @State private var receiveCoin = "BTC"
     @State private var copyToast = ""
-
-    @State private var rampUrl = "https://paymegate.com"
-    @State private var rampCoin = "BTC"
+    @State private var showQrScanner = false
+    @State private var selfTestResults: [AegisCryptoSelfTest.TestCaseResult] = []
     @State private var vaultStatus = "Apple Ecosystem Passkey & iCloud Keychain ready across iPhone, iPad & Mac."
-
-    private let payMeGate20Methods = [
-        "Apple Pay", "Visa", "Mastercard", "Google Pay", "SEPA",
-        "ACH Bank", "Wire Transfer", "Revolut", "Wise", "Venmo",
-        "Cash App", "PayPal", "Discover", "Amex", "Interac",
-        "Faster Payments", "PIX", "iDEAL", "Bancontact", "Sofort"
-    ]
 
     var body: some View {
         Group {
@@ -119,10 +104,25 @@ struct AegisWalletRootView: View {
                 mainWalletTabs
             }
         }
+        .sheet(isPresented: $showQrScanner) {
+            AegisCameraQrScannerView(
+                onScanned: { scanned in
+                    showQrScanner = false
+                    if scanned.hasPrefix("AEGIS1:") {
+                        viewModel.coldInputPayload = scanned
+                        viewModel.inspectAndSignColdPayload(performSign: false)
+                    } else {
+                        viewModel.applyPaymentUri(scanned)
+                    }
+                    security.recordEvent(category: "QR_SCAN", detail: "Scanned QR payload (\(scanned.prefix(18))…)")
+                },
+                onCancel: { showQrScanner = false }
+            )
+        }
         .onAppear {
             appleAuth.onIdentityUnlocked = { accountKey, ownerName in
                 initializeOrRestoreWallet(for: accountKey, ownerName: ownerName)
-                refreshLiveBalances()
+                Task { await viewModel.refreshAllLiveMainnetData() }
             }
             appleAuth.verifyExistingAppleCredentialState()
         }
@@ -138,7 +138,6 @@ struct AegisWalletRootView: View {
                             .font(.title2).bold()
                         Text("Active Device: \(appleAuth.currentDeviceLabel)")
                             .font(.caption).bold()
-                            .foregroundStyle(.primary)
                         Text("Unified Apple Ecosystem Passkey Manager: Create & Sync Passkeys on iPhone, iPad & Mac (Apple Silicon + Intel)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -233,19 +232,16 @@ struct AegisWalletRootView: View {
                 }
 
                 Section(header: Text("Apple Ecosystem Passkey Support Matrix")) {
-                    Text("✅ iPhone (iOS 16+) — Native Passkey Create & Face ID Sign-In")
-                        .font(.caption)
-                    Text("✅ iPad (iPadOS 16+) — Native Passkey Create, Split View & Face ID/Touch ID")
-                        .font(.caption)
-                    Text("✅ Mac (macOS 13+ Apple Silicon & Intel) — Native Passkey Create & Touch ID")
-                        .font(.caption)
+                    Text("✅ iPhone (iOS 16+) — Native Passkey Create & Face ID Sign-In").font(.caption)
+                    Text("✅ iPad (iPadOS 16+) — Native Passkey Create, Split View & Face ID/Touch ID").font(.caption)
+                    Text("✅ Mac (macOS 13+ Apple Silicon & Intel) — Native Passkey Create & Touch ID").font(.caption)
                 }
             }
             .navigationTitle("Apple Passkey (\(appleAuth.currentDeviceShort))")
         }
     }
 
-    // MARK: - Main 5-Tab Wallet (Full APK Feature Parity)
+    // MARK: - Main 5-Tab Wallet (Full 1:1 Android APK Feature Parity)
     private var mainWalletTabs: some View {
         TabView {
             homeTab
@@ -260,17 +256,22 @@ struct AegisWalletRootView: View {
                 .tabItem { Label("Vault", systemImage: "lock.shield.fill") }
         }
         .onAppear {
-            if wallet == nil {
+            if viewModel.activeWallet == nil {
                 initializeOrRestoreWallet(for: appleAuth.activeAccountKey, ownerName: appleAuth.personPasskeyName)
             }
-            refreshLiveBalances()
+            Task { await viewModel.refreshAllLiveMainnetData() }
         }
     }
 
     private var homeTab: some View {
         NavigationStack {
             List {
-                Section(header: Text("Aegis Wallet • \(walletMode) • \(appleAuth.currentDeviceShort) (v1.54.0)")) {
+                Section(header: Text("Aegis Wallet • \(walletMode) • \(appleAuth.currentDeviceShort) (v1.55.0)")) {
+                    AegisPortfolioDashboardCard(
+                        viewModel: viewModel,
+                        walletMode: walletMode,
+                        deviceShort: appleAuth.currentDeviceShort
+                    )
                     if !appleAuth.passkeyOwnerName.isEmpty || !appleAuth.appleDisplayName.isEmpty {
                         Text("👤 Account: \(appleAuth.passkeyOwnerName.isEmpty ? appleAuth.appleDisplayName : appleAuth.passkeyOwnerName)")
                             .font(.caption).bold()
@@ -281,44 +282,40 @@ struct AegisWalletRootView: View {
                     }
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Bitcoin (BTC) Mainnet").font(.headline)
-                            Text(String(format: "%.8f BTC", btcBalance)).font(.title3).bold()
-                            if btcUsdPrice > 0 {
-                                Text(String(format: "$%.2f USD", btcBalance * btcUsdPrice)).font(.caption).foregroundStyle(.secondary)
+                            Text("Bitcoin (BTC) Mainnet • BIP-84").font(.headline)
+                            Text(String(format: "%.8f BTC", viewModel.btcBalanceDouble)).font(.title3).bold()
+                            if viewModel.marketQuotes.btcUsd > 0 {
+                                Text(String(format: "$%.2f USD", viewModel.btcBalanceDouble * viewModel.marketQuotes.btcUsd))
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         Spacer()
-                        if let btc = wallet?.btcAddress, let u = URL(string: "https://www.blockchain.com/explorer/addresses/btc/\(btc)") {
+                        if let u = AegisBitcoinMainnetApi.explorerAddressUrl(viewModel.primaryBtcAddress) {
                             Link("Explorer", destination: u).font(.caption)
                         }
                     }
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Solana (SOL) Mainnet-Beta").font(.headline)
-                            Text(String(format: "%.6f SOL", solBalance)).font(.title3).bold()
-                            if solUsdPrice > 0 {
-                                Text(String(format: "$%.2f USD", solBalance * solUsdPrice)).font(.caption).foregroundStyle(.secondary)
+                            Text("Solana (SOL) Mainnet-Beta • SLIP-0010").font(.headline)
+                            Text(String(format: "%.6f SOL", viewModel.solBalanceDouble)).font(.title3).bold()
+                            if viewModel.marketQuotes.solUsd > 0 {
+                                Text(String(format: "$%.2f USD", viewModel.solBalanceDouble * viewModel.marketQuotes.solUsd))
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         Spacer()
-                        if let sol = wallet?.solAddress, let u = URL(string: "https://www.blockchain.com/explorer/search?search=\(sol)") {
+                        if let u = AegisSolanaMainnetRpc.explorerAddressUrl(viewModel.primarySolAddress) {
                             Link("Explorer", destination: u).font(.caption)
                         }
                     }
-                    Button("🔄 Refresh Live Mainnet Balances") { refreshLiveBalances() }
-                    Text(balanceStatus).font(.caption).foregroundStyle(.secondary)
+                    Button(viewModel.isRefreshing ? "Syncing Live Mainnet..." : "🔄 Refresh Live Mainnet Balances & Fees") {
+                        Task { await viewModel.refreshAllLiveMainnetData() }
+                    }
+                    .disabled(viewModel.isRefreshing)
                 }
 
-                Section(header: Text("Your Unique Mainnet Addresses")) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("BTC (SegWit bc1q...)").font(.caption).bold()
-                        Text(wallet?.btcAddress ?? "Initializing...").font(.system(.caption, design: .monospaced))
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("SOL (Ed25519)").font(.caption).bold()
-                        Text(wallet?.solAddress ?? "Initializing...").font(.system(.caption, design: .monospaced))
-                    }
-                }
+                AegisBlockchainExplorerView(viewModel: viewModel)
+                AegisTransactionHistorySection(viewModel: viewModel)
             }
             .navigationTitle("Aegis Wallet")
         }
@@ -327,35 +324,53 @@ struct AegisWalletRootView: View {
     private var sendTab: some View {
         NavigationStack {
             Form {
-                Section(header: Text("Live Outbound Balance Verification")) {
-                    Picker("Asset", selection: $sendCoin) {
+                Section(header: Text("Live Outbound Verification • SegWit PSBT & Solana Ed25519")) {
+                    Picker("Asset", selection: $viewModel.sendAsset) {
                         Text("Bitcoin (BTC)").tag("BTC")
                         Text("Solana (SOL)").tag("SOL")
                     }.pickerStyle(.segmented)
-                    TextField("Destination Address", text: $sendTo)
-                    TextField("Amount (\(sendCoin))", text: $sendAmount)
-                    Button("⚖️ Verify Balance & Prepare Transaction") {
-                        let reqAmt = Double(sendAmount.trimmingCharacters(in: .whitespaces)) ?? 0.0
-                        let avail = sendCoin == "BTC" ? btcBalance : solBalance
-                        if sendTo.trimmingCharacters(in: .whitespaces).isEmpty {
-                            sendDecision = "❌ DENIED: Enter a valid recipient address."
-                            coldUnsignedQr = ""
-                        } else if avail <= 0.0 || reqAmt <= 0.0 || reqAmt > avail {
-                            sendDecision = "❌ DENIED (0 / Insufficient Balance): Available \(avail) \(sendCoin), Requested \(reqAmt) \(sendCoin)."
-                            coldUnsignedQr = ""
-                        } else {
-                            sendDecision = "✅ APPROVED: Sufficient live balance (\(avail) \(sendCoin)). Ready to sign or air-gap QR."
-                            coldUnsignedQr = "aegis:unsigned:\(sendCoin):\(sendTo):\(reqAmt)"
+
+                    HStack {
+                        TextField("Destination Address or URI", text: $viewModel.sendRecipient)
+                        Button("📷 QR") { showQrScanner = true }
+                            .buttonStyle(.bordered)
+                    }
+                    TextField("Amount (\(viewModel.sendAsset))", text: $viewModel.sendAmountText)
+                    if viewModel.sendAsset == "BTC" {
+                        Picker("Network Fee Tier", selection: $viewModel.selectedFeeTier) {
+                            ForEach(AegisAirGapProtocol.FeeTier.allCases) { tier in
+                                Text("\(tier.rawValue) (\(Int(viewModel.btcFeeRecommendations.rate(for: tier))) sat/vB)").tag(tier)
+                            }
+                        }
+                    } else {
+                        TextField("Optional Solana Memo", text: $viewModel.sendMemoText)
+                    }
+
+                    Button("⚖️ Verify Balance & Build Real Transaction") {
+                        Task {
+                            await viewModel.prepareOutboundTransaction(isColdVaultAirGap: walletMode.contains("COLD"))
                         }
                     }
-                    Text(sendDecision).font(.footnote)
+                    .buttonStyle(.borderedProminent)
+
+                    if !viewModel.preparedRawTxHex.isEmpty {
+                        Button("🚀 Broadcast Signed TX to Live Mainnet") {
+                            Task { await viewModel.broadcastPreparedTransaction() }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Text(viewModel.sendValidationMessage).font(.footnote)
+                    if !viewModel.broadcastResultMessage.isEmpty {
+                        Text(viewModel.broadcastResultMessage).font(.footnote).foregroundStyle(.green)
+                    }
                 }
 
-                if !coldUnsignedQr.isEmpty {
-                    Section(header: Text("Cold Vault Air-Gapped Signing QR")) {
+                if !viewModel.airGapQrFrames.isEmpty {
+                    Section(header: Text("Cold Vault Air-Gap Multipart QR")) {
                         HStack {
                             Spacer()
-                            SquareQRCodeView(payload: coldUnsignedQr)
+                            AegisAirGapQrPagerView(viewModel: viewModel)
                             Spacer()
                         }
                     }
@@ -374,10 +389,11 @@ struct AegisWalletRootView: View {
                         Text("Solana (SOL)").tag("SOL")
                     }.pickerStyle(.segmented)
 
-                    let activeAddr = receiveCoin == "BTC" ? (wallet?.btcAddress ?? "") : (wallet?.solAddress ?? "")
+                    let activeAddr = receiveCoin == "BTC" ? viewModel.primaryBtcAddress : viewModel.primarySolAddress
+                    let uri = AegisAirGapProtocol.buildPaymentUri(asset: receiveCoin, address: activeAddr)
                     HStack {
                         Spacer()
-                        SquareQRCodeView(payload: activeAddr.isEmpty ? "aegis" : activeAddr)
+                        SquareQRCodeView(payload: activeAddr.isEmpty ? "aegis" : uri)
                         Spacer()
                     }
                     Text(activeAddr).font(.system(.caption, design: .monospaced))
@@ -389,6 +405,11 @@ struct AegisWalletRootView: View {
                         Text(copyToast).font(.caption).foregroundStyle(.green)
                     }
                 }
+
+                AegisHdAddressBookView(viewModel: viewModel, onCopy: { addr in
+                    copyToClipboard(addr)
+                    copyToast = "Copied \(addr.prefix(16))…"
+                })
             }
             .navigationTitle("Receive & QR")
         }
@@ -397,51 +418,8 @@ struct AegisWalletRootView: View {
     private var rampTab: some View {
         NavigationStack {
             VStack(spacing: 8) {
-                Picker("Wallet Asset", selection: $rampCoin) {
-                    Text("BTC").tag("BTC")
-                    Text("SOL").tag("SOL")
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        Button("💳 PayMeGate On-Ramp") {
-                            let addr = rampCoin == "BTC" ? (wallet?.btcAddress ?? "") : (wallet?.solAddress ?? "")
-                            rampUrl = "https://paymegate.com?currency=\(rampCoin)&address=\(addr)"
-                        }.buttonStyle(.borderedProminent)
-                        Button("🟢 MoonPay Buy") {
-                            let addr = rampCoin == "BTC" ? (wallet?.btcAddress ?? "") : (wallet?.solAddress ?? "")
-                            rampUrl = "https://buy.moonpay.com?currencyCode=\(rampCoin.lowercased())&walletAddress=\(addr)"
-                        }.buttonStyle(.bordered)
-                        Button("🔴 MoonPay Sell") {
-                            rampUrl = "https://sell.moonpay.com?baseCurrencyCode=\(rampCoin.lowercased())"
-                        }.buttonStyle(.bordered)
-                        Button("🔄 ChangeNOW Off-Ramp") {
-                            rampUrl = "https://changenow.io"
-                        }.buttonStyle(.bordered)
-                        Button("🔍 Blockchain.com") {
-                            rampUrl = "https://www.blockchain.com/explorer"
-                        }.buttonStyle(.bordered)
-                    }
-                    .padding(.horizontal)
-                }
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(payMeGate20Methods, id: \.self) { m in
-                            Text(m)
-                                .font(.caption2)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color.secondary.opacity(0.15))
-                                .cornerRadius(8)
-                        }
-                    }
-                    .padding(.horizontal)
-                }
-
-                AegisNativeWebView(urlString: rampUrl)
+                AegisPaymentChoicePanel(viewModel: viewModel) { _ in }
+                AegisNativeWebView(urlString: viewModel.activeRampUrl)
                     .frame(minHeight: 380)
             }
             .navigationTitle("Buy & Sell Terminals")
@@ -454,6 +432,8 @@ struct AegisWalletRootView: View {
                 Section(header: Text("Apple Account Sign-In + Google API Key (\(appleAuth.config.projectId))")) {
                     Text("Current Apple Device: \(appleAuth.currentDeviceLabel)")
                         .font(.caption).bold()
+                    Text("Hardware Secure Enclave: \(security.secureEnclaveAvailable ? "✅ Available" : "Standard Keychain")")
+                        .font(.caption2).foregroundStyle(.secondary)
                     if appleAuth.appleUserId.isEmpty {
                         Button {
                             appleAuth.signInWithAppleAccount()
@@ -505,7 +485,7 @@ struct AegisWalletRootView: View {
                     .disabled(appleAuth.isBusy)
 
                     Button("☁️ Sync Encrypted Wallet to Apple iCloud Keychain") {
-                        if let w = wallet {
+                        if let w = viewModel.activeWallet {
                             let ok = AegisCryptoEngine.saveToAppleCloudKeychain(w, account: appleAuth.activeAccountKey)
                             vaultStatus = ok
                                 ? "✅ Encrypted wallet synced via iCloud Keychain across iPhone, iPad & Mac (survives delete & reinstall)."
@@ -514,8 +494,7 @@ struct AegisWalletRootView: View {
                     }
 
                     if !appleAuth.passkeyCreatedOnDevice.isEmpty {
-                        Text("Created On: \(appleAuth.passkeyCreatedOnDevice)")
-                            .font(.caption2).foregroundStyle(.secondary)
+                        Text("Created On: \(appleAuth.passkeyCreatedOnDevice)").font(.caption2).foregroundStyle(.secondary)
                     }
                     if !appleAuth.passkeyAttestationInfo.isEmpty {
                         Text(appleAuth.passkeyAttestationInfo)
@@ -531,6 +510,27 @@ struct AegisWalletRootView: View {
                         Text("🔥 HOT WALLET").tag("HOT WALLET")
                         Text("❄️ COLD VAULT").tag("COLD VAULT")
                     }.pickerStyle(.segmented)
+                }
+
+                AegisColdVaultSignerSection(
+                    viewModel: viewModel,
+                    passkeySecret: appleAuth.activeAccountKey,
+                    onCopy: { copyToClipboard($0) }
+                )
+
+                Section(header: Text("🧪 Live On-Device Cryptographic Self-Tests (Zero Simulation)")) {
+                    Button("Run BIP-84 / secp256k1 / PSBT / Solana / AES-GCM Self-Tests") {
+                        selfTestResults = AegisCryptoSelfTest.runAll()
+                    }
+                    ForEach(selfTestResults) { res in
+                        HStack {
+                            Text(res.passed ? "✅" : "❌")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(res.name).font(.caption).bold()
+                                Text(res.detail).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
 
                 Section(header: Text("Across-Device Native Approvals")) {
@@ -550,56 +550,15 @@ struct AegisWalletRootView: View {
 
     private func initializeOrRestoreWallet(for accountKey: String, ownerName: String) {
         if let restored = AegisCryptoEngine.loadFromAppleCloudKeychain(account: accountKey) {
-            wallet = restored
+            viewModel.bindWallet(restored)
             vaultStatus = "✅ Restored unique wallet for '\(ownerName.isEmpty ? accountKey : ownerName)' on \(appleAuth.currentDeviceShort) from Apple iCloud Keychain."
+            security.recordEvent(category: "UNLOCK", detail: "Restored wallet via Apple iCloud Keychain")
         } else {
             let fresh = AegisCryptoEngine.createUniqueWallet()
-            wallet = fresh
+            viewModel.bindWallet(fresh)
             _ = AegisCryptoEngine.saveToAppleCloudKeychain(fresh, account: accountKey)
-            vaultStatus = "✅ Created unique wallet on \(appleAuth.currentDeviceShort) & synced to Apple iCloud Keychain."
-        }
-    }
-
-    private func refreshLiveBalances() {
-        guard let w = wallet else { return }
-        balanceStatus = "Fetching live BTC & SOL Mainnet balances..."
-        if let url = URL(string: "https://blockchain.info/q/addressbalance/\(w.btcAddress)") {
-            URLSession.shared.dataTask(with: url) { data, _, _ in
-                let raw = String(data: data ?? Data(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                if let sats = Double(raw) {
-                    DispatchQueue.main.async {
-                        btcBalance = sats / 1e8
-                        balanceStatus = "Updated live via Blockchain.com & Solana RPC."
-                    }
-                }
-            }.resume()
-        }
-        if let url = URL(string: "https://api.mainnet-beta.solana.com") {
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBalance\",\"params\":[\"\(w.solAddress)\"]}".data(using: .utf8)
-            URLSession.shared.dataTask(with: req) { data, _, _ in
-                if let data = data,
-                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let res = obj["result"] as? [String: Any],
-                   let lamports = res["value"] as? Double {
-                    DispatchQueue.main.async {
-                        solBalance = lamports / 1e9
-                    }
-                }
-            }.resume()
-        }
-        if let pUrl = URL(string: "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,solana&vs_currencies=usd") {
-            URLSession.shared.dataTask(with: pUrl) { data, _, _ in
-                if let data = data,
-                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    DispatchQueue.main.async {
-                        btcUsdPrice = (obj["bitcoin"] as? [String: Any])?["usd"] as? Double ?? 0
-                        solUsdPrice = (obj["solana"] as? [String: Any])?["usd"] as? Double ?? 0
-                    }
-                }
-            }.resume()
+            vaultStatus = "✅ Created unique BIP-84/SLIP-0010 wallet on \(appleAuth.currentDeviceShort) & synced to Apple iCloud Keychain."
+            security.recordEvent(category: "CREATE", detail: "Created new unique BIP-39/BIP-84/SLIP-0010 wallet")
         }
     }
 

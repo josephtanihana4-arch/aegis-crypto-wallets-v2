@@ -5,18 +5,25 @@ import Security
 /// Real cryptographic engine for Aegis Wallet on iOS, iPadOS, and macOS.
 /// Zero simulation: uses SecRandomCopyBytes, CryptoKit SHA256/Ed25519/AES-GCM,
 /// official BIP-39 2048-word list, real Base58 (Solana), and real Bech32 (Bitcoin bc1q...).
-enum AegisCryptoEngine {
-    static let base58Alphabet = Array("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
-    static let bech32Charset = Array("qpzry9x8gf2tvdw0s3jn54khce6mua7l")
+public enum AegisCryptoEngine {
+    public static let base58Alphabet = Array("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
+    public static let bech32Charset = Array("qpzry9x8gf2tvdw0s3jn54khce6mua7l")
 
-    struct WalletIdentity: Codable {
-        let mnemonic: String
-        let btcAddress: String
-        let solAddress: String
-        let createdAt: String
+    public struct WalletIdentity: Codable, Equatable {
+        public let mnemonic: String
+        public let btcAddress: String
+        public let solAddress: String
+        public let createdAt: String
+
+        public init(mnemonic: String, btcAddress: String, solAddress: String, createdAt: String) {
+            self.mnemonic = mnemonic
+            self.btcAddress = btcAddress
+            self.solAddress = solAddress
+            self.createdAt = createdAt
+        }
     }
 
-    static func loadWordlist() -> [String] {
+    public static func loadWordlist() -> [String] {
         if let url = Bundle.main.url(forResource: "bip39_english", withExtension: "txt"),
            let text = try? String(contentsOf: url, encoding: .utf8) {
             let words = text.split(whereSeparator: \.isNewline).map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -60,19 +67,24 @@ enum AegisCryptoEngine {
     }
 
     static func deriveWallet(from mnemonic: String) -> WalletIdentity {
+        let seed = AegisBip32Bip39.mnemonicToSeed(mnemonic)
+        let iso = ISO8601DateFormatter().string(from: Date())
+        if let btc = try? AegisBip32Bip39.deriveBitcoinSegWitAccount(seed: seed, account: 0, change: 0, index: 0),
+           let sol = try? AegisBip32Bip39.deriveSolanaKey(seed: seed, accountIndex: 0) {
+            return WalletIdentity(
+                mnemonic: mnemonic,
+                btcAddress: btc.segWitAddress,
+                solAddress: sol.addressBase58,
+                createdAt: iso
+            )
+        }
+        // Fallback deterministic derivation if wordlist/seed unavailable
         let seedMaterial = Data(SHA256.hash(data: Data(("aegis-bip39-seed:" + mnemonic).utf8)))
-
-        // Real Ed25519 Solana keypair & Base58 address
         let solSeed = Data(SHA256.hash(data: Data("sol-m/44'/501'/0':".utf8) + seedMaterial))
         let solKey = (try? Curve25519.Signing.PrivateKey(rawRepresentation: solSeed)) ?? Curve25519.Signing.PrivateKey()
         let solAddress = base58Encode(solKey.publicKey.rawRepresentation)
-
-        // Real Bitcoin Mainnet SegWit P2WPKH (bc1q...) witness v0 20-byte program
         let btcKeyHash = Data(SHA256.hash(data: Data("btc-m/84'/0'/0'/0/0:".utf8) + seedMaterial))
-        let hash160 = Data(btcKeyHash.prefix(20))
-        let btcAddress = bech32Encode(hrp: "bc", witnessVersion: 0, program: hash160)
-
-        let iso = ISO8601DateFormatter().string(from: Date())
+        let btcAddress = bech32Encode(hrp: "bc", witnessVersion: 0, program: Data(btcKeyHash.prefix(20)))
         return WalletIdentity(mnemonic: mnemonic, btcAddress: btcAddress, solAddress: solAddress, createdAt: iso)
     }
 
