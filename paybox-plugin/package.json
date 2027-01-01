@@ -1,0 +1,14 @@
+{
+  "name": "paybox-plugin",
+  "version": "1.0.0",
+  "description": "[PayBox](https://paybox.sh) is a non-custodial wallet for agents. This plugin connects your agent to it: swap and transfer tokens across chains, pay x402 services, take positions on prediction markets, and issue merchant-scoped virtual cards.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "dependencies": {
+    "@paybox-sh/sdk": "^2.10.0"
+  }
+}
