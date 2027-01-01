@@ -186,6 +186,8 @@ fun ColdGoogleSignInGate(
     var currentUser by remember { mutableStateOf<FirebaseUser?>(auth?.currentUser) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var hasDetectedPasskey by remember { mutableStateOf<Boolean?>(null) }
+    var detectedOwnerName by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(auth) {
         if (auth == null) return@DisposableEffect onDispose {}
@@ -224,6 +226,27 @@ fun ColdGoogleSignInGate(
             }
     }
 
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (activity != null && hasDetectedPasskey == null) {
+            val check = runCatching {
+                val req = GetCredentialRequest(
+                    credentialOptions = listOf(GetPasswordOption()),
+                    preferImmediatelyAvailableCredentials = true
+                )
+                credentialManager.getCredential(activity, req).credential as? PasswordCredential
+            }
+            val cred = check.getOrNull()
+            if (cred != null && cred.password.isNotBlank()) {
+                hasDetectedPasskey = true
+                detectedOwnerName = cred.id
+                ColdDrivePasskeySession.activePasskeyOwnerName = cred.id
+                ColdDrivePasskeySession.activePasskeySecret = cred.password
+            } else {
+                hasDetectedPasskey = false
+            }
+        }
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxSize()
@@ -248,16 +271,32 @@ fun ColdGoogleSignInGate(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                StatusPill(text = "GOOGLE PASSKEY • LIVE", color = AegisColors.ColdCyan)
+                val isReturning = hasDetectedPasskey == true
+                StatusPill(
+                    text = when (hasDetectedPasskey) {
+                        true -> "RETURNING USER • PASSKEY DETECTED"
+                        false -> "FIRST TIME • CREATE ACCOUNT"
+                        null -> "CHECKING GOOGLE PASSKEY..."
+                    },
+                    color = if (isReturning) AegisColors.SolanaMint else AegisColors.ColdCyan
+                )
                 Text(
-                    text = "Sign In to Aegis Cold Vault",
+                    text = if (isReturning) {
+                        "Welcome Back${detectedOwnerName?.takeIf { it.isNotBlank() }?.let { ", $it" } ?: ""}"
+                    } else {
+                        "Create Your Cold Vault Account"
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = AegisColors.TextPrimary,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Every user gets their own unique BTC & SOL vault address. Sign in with Google or your saved Google Password Manager Passkey.",
+                    text = if (isReturning) {
+                        "Your saved Google Passkey was detected. Sign in with Google to automatically restore your unique Cold Vault."
+                    } else {
+                        "First time using Aegis Cold Vault? Create your account with Google & Passkey — every user gets their own unique BTC & SOL vault."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = AegisColors.TextSecondary,
                     textAlign = TextAlign.Center
@@ -273,7 +312,13 @@ fun ColdGoogleSignInGate(
                     )
                 ) {
                     Text(
-                        text = if (isBusy) "Signing In..." else "Sign in with Google",
+                        text = if (isBusy) {
+                            "Signing In..."
+                        } else if (isReturning) {
+                            "🔑 Continue with Detected Passkey"
+                        } else {
+                            "🆕 Create Account with Google"
+                        },
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -292,13 +337,16 @@ fun ColdGoogleSignInGate(
                             }
                             val cred = res.getOrNull()
                             if (cred != null && cred.password.isNotBlank()) {
+                                hasDetectedPasskey = true
+                                detectedOwnerName = cred.id
                                 ColdDrivePasskeySession.activePasskeyOwnerName = cred.id
                                 ColdDrivePasskeySession.activePasskeySecret = cred.password
                                 startGoogleSignIn()
                             } else {
                                 isBusy = false
+                                hasDetectedPasskey = false
                                 errorMessage = res.exceptionOrNull()?.localizedMessage
-                                    ?: "No saved Google Passkey found yet. Sign in with Google first to create yours."
+                                    ?: "No saved Google Passkey found. Tap 'Create Account with Google' above."
                             }
                         }
                     },
@@ -306,7 +354,7 @@ fun ColdGoogleSignInGate(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "🔑 Sign in with Google Passkey",
+                        text = if (isReturning) "🔄 Switch Passkey Account" else "🔑 Already Have a Passkey? Sign In",
                         fontWeight = FontWeight.Bold,
                         color = AegisColors.ColdCyan
                     )

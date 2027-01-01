@@ -1,4 +1,4 @@
-# 🛡️⚡ Aegis Crypto Wallets (`v1.46.0`)
+# 🛡️⚡ Aegis Crypto Wallets (`v1.47.0`)
 
 **🔥 Aegis Hot Wallet** & **❄️ Aegis Cold Vault** — 100% Live Android Crypto Wallets for **Bitcoin (BTC)** & **Solana (SOL)** with **Named Google Password Manager Passkey** (Sign-In page + Google Drive recovery, unique wallet address per user, zero PIN/password, zero local file management), **Blockchain.com Explorer**, and **MoonPay + ChangeNOW + PayMeGate** live terminals. **Zero simulation.**
 
@@ -8,7 +8,7 @@
 
 | Step | Emoji | What to Do |
 | :---: | :---: | :--- |
-| **1** | ⬇️📱 | **Download the APKs** directly from the links below:<br>• 🔥 **[AegisHotWallet.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.46.0/releases/AegisHotWallet.apk)** *(Daily spend, send/receive, buy/sell)*<br>• ❄️ **[AegisColdVault.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.46.0/releases/AegisColdVault.apk)** *(Offline cold storage & air-gapped signing)* |
+| **1** | ⬇️📱 | **Download the APKs** directly from the links below:<br>• 🔥 **[AegisHotWallet.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.47.0/releases/AegisHotWallet.apk)** *(Daily spend, send/receive, buy/sell)*<br>• ❄️ **[AegisColdVault.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.47.0/releases/AegisColdVault.apk)** *(Offline cold storage & air-gapped signing)* |
 | **2** | 📂👆 | **Tap the downloaded `.apk` file** in your Android **Downloads** or **Files** app. |
 | **3** | 🔓⚙️ | If Android asks for permission, tap **Settings → Allow from this source** (Install unknown apps). |
 | **4** | ✅🚀 | Tap **Install**, then **Open**! Both apps work on **Android Phones & Tablets** (vertical ⬆️ and sideways ↔️). |
