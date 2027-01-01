@@ -64,4 +64,5 @@ Every platform ships its own full, compiled, unit-tested native codebase — kee
 
 ## ✅ Across-Device Native Approval Test (Live GitHub Verification)
 
+- 🔗 **[Live Across-Device Approval Test Run #53155924500 (ALL 5 JOBS PASSED — Google Pay SDK + Apple Pay PassKit + PayBox Plugin)](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/actions/runs/53155924500)**
 - 🔗 **[Across-Device Approval Workflow](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/actions/workflows/cross-device-approval.yml)**
