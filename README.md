@@ -46,21 +46,19 @@ Every platform ships its own full, compiled, unit-tested native codebase — kee
 
 ---
 
-## 💻🍎🐧📱 All Native Platform Downloads (`v1.58.0`)
+## 💻🍎🐧📱 All Native Platform Downloads (`v1.61.0` — Unified Single App Per Device)
 
 | Platform | Emoji | Native File | Highlights |
 | :--- | :---: | :--- | :--- |
-| **Android `com.company.appuser` (`.apk`)** | 🔗🤖 | **[AegisAppUser-com.company.appuser.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisAppUser-com.company.appuser.apk)** | Package `com.company.appuser` • Scheme `com.company.appuser://` • Google Pay SDK + PayBox Plugin |
-| **iOS `com.company.appuser` (`.ipa`)** | 🔗🍎 | **[AegisAppUser-com.company.appuser.ipa](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisAppUser-com.company.appuser.ipa)** | Bundle ID `com.company.appuser` • iPhone (`1`) & iPad (`2`) • Apple Pay (`PassKit`) + PayBox Plugin |
-| **Android Native Hot Wallet (`.apk`)** | 🔥🤖 | **[AegisHotWallet.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisHotWallet.apk)** | Native Google Pay SDK (`play-services-wallet`) + WebView PaymentRequest + PayBox Plugin + Passkey |
-| **Android Native Cold Vault (`.apk`)** | ❄️🤖 | **[AegisColdVault.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisColdVault.apk)** | Native Google Pay SDK + PayBox Plugin + Offline Air-Gap QR Signing |
-| **iPhone & iPad Universal (`.ipa`)** | 🍎📱 | **[AegisWallet-iOS.ipa](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisWallet-iOS.ipa)** | Native Apple Pay (`PassKit`) + PayBox Plugin + iPhone (`1`) & iPad (`2`) + Apple Passkey |
-| **Mac Universal `.app` Disk Image** | 🍎💻 | **[AegisWallet-macOS.dmg](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisWallet-macOS.dmg)** | Native Apple Pay (`PassKit`) + PayBox Plugin + Apple Silicon & Intel (zero `.zip`) |
-| **Mac Universal `.app` Installer** | 🍎📦 | **[AegisWallet-macOS.pkg](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisWallet-macOS.pkg)** | Native Apple Pay (`PassKit`) + PayBox Plugin + Apple Silicon & Intel (zero `.zip`) |
-| **Windows (64-bit `.exe`)** | 🪟💻 | **[AegisWallet-windows-x64.exe](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisWallet-windows-x64.exe)** | Native PE32+ x86-64 + PayBox MCP Plugin + Google/Apple Pay MoonPay Ramp |
-| **Linux (64-bit Native)** | 🐧💻 | **[AegisWallet-linux-x64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisWallet-linux-x64)** | Native x86-64 ELF + PayBox MCP Plugin |
-| **macOS Desktop Binary (Apple Silicon)** | 🍎⚙️ | **[AegisWallet-macos-arm64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisWallet-macos-arm64)** | Native Go arm64 + PayBox MCP Plugin |
-| **macOS Desktop Binary (Intel)** | 🍎⚙️ | **[AegisWallet-macos-x64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisWallet-macos-x64)** | Native Go x86-64 + PayBox MCP Plugin |
+| **Android Native Hot Wallet (`.apk`)** | 🔥🤖 | **[AegisHotWallet.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.61.0/releases/AegisHotWallet.apk)** *(5.1 MB)* | All-in-one: Google Pay SDK + WebView PaymentRequest + Crossmint Google/Apple Pay + PayBox Plugin + Passkey + `com.company.appuser://` |
+| **Android Native Cold Vault (`.apk`)** | ❄️🤖 | **[AegisColdVault.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.61.0/releases/AegisColdVault.apk)** *(5.0 MB)* | All-in-one: Offline Air-Gap QR Signing + Google Pay SDK + Crossmint Google/Apple Pay + PayBox Plugin |
+| **iPhone & iPad Universal (`.ipa`)** | 🍎📱 | **[AegisWallet-iOS.ipa](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.61.0/releases/AegisWallet-iOS.ipa)** *(2.7 MB)* | All-in-one: Native Apple Pay (`PassKit`) + Crossmint + PayBox Plugin + iPhone (`1`) & iPad (`2`) + Apple Passkey + `com.company.appuser://` |
+| **Mac Universal `.app` Disk Image** | 🍎💻 | **[AegisWallet-macOS.dmg](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.61.0/releases/AegisWallet-macOS.dmg)** *(3.1 MB)* | All-in-one: Native Apple Pay (`PassKit`) + Crossmint + PayBox Plugin + Apple Silicon & Intel (zero `.zip`) |
+| **Mac Universal `.app` Installer** | 🍎📦 | **[AegisWallet-macOS.pkg](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.61.0/releases/AegisWallet-macOS.pkg)** *(2.6 MB)* | All-in-one: Native Apple Pay (`PassKit`) + Crossmint + PayBox Plugin + Apple Silicon & Intel (zero `.zip`) |
+| **Windows (64-bit `.exe`)** | 🪟💻 | **[AegisWallet-windows-x64.exe](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.61.0/releases/AegisWallet-windows-x64.exe)** *(6.7 MB)* | Native PE32+ x86-64 + PayBox MCP Plugin + Google/Apple Pay Ramp |
+| **Linux (64-bit Native)** | 🐧💻 | **[AegisWallet-linux-x64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.61.0/releases/AegisWallet-linux-x64)** *(7.3 MB)* | Native x86-64 ELF + PayBox MCP Plugin |
+| **macOS Desktop Binary (Apple Silicon)** | 🍎⚙️ | **[AegisWallet-macos-arm64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.61.0/releases/AegisWallet-macos-arm64)** *(7.0 MB)* | Native Go arm64 + PayBox MCP Plugin |
+| **macOS Desktop Binary (Intel)** | 🍎⚙️ | **[AegisWallet-macos-x64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.61.0/releases/AegisWallet-macos-x64)** *(7.5 MB)* | Native Go x86-64 + PayBox MCP Plugin |
 
 ---
 
