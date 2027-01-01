@@ -1,0 +1,53 @@
+name: Build Native iOS IPA (macOS Xcode)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios-app
+        run: |
+          cat <<'YAML' > project.yml
+          name: AegisWallet
+          options:
+            bundleIdPrefix: com.aegis
+          targets:
+            AegisWallet:
+              type: application
+              platform: iOS
+              deploymentTarget: "16.0"
+              sources:
+                - AegisWalletApp.swift
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.aegis.hotwallet.ios
+                  CODE_SIGNING_ALLOWED: NO
+                  CODE_SIGNING_REQUIRED: NO
+          YAML
+          xcodegen generate
+
+      - name: Build unsigned native iOS .ipa
+        working-directory: ios-app
+        run: |
+          xcodebuild -project AegisWallet.xcodeproj -scheme AegisWallet -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
+          mkdir -p Payload
+          cp -r ~/Library/Developer/Xcode/DerivedData/AegisWallet-*/Build/Products/Release-iphoneos/AegisWallet.app Payload/
+          zip -r AegisWallet-iOS.ipa Payload
+
+      - name: Upload AegisWallet-iOS.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AegisWallet-iOS-IPA
+          path: ios-app/AegisWallet-iOS.ipa
