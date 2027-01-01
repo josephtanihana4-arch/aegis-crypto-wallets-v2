@@ -359,53 +359,152 @@ fun PaymentChoicePopup(
                     }
                 }
 
-                // Crossmint Native Google Pay & Apple Pay Onramp Button
+                // Crossmint Solana USDC (SPL) Live Connection + Google Pay & Apple Pay Onramp
                 val cmScope = androidx.compose.runtime.rememberCoroutineScope()
                 var isCreatingCrossmint by remember { mutableStateOf(false) }
-                Button(
-                    onClick = {
-                        localValidationError = null
-                        val sk = com.aegis.hotwallet.BuildConfig.DEFAULT_CROSSMINT_SERVER_KEY
-                        val ck = com.aegis.hotwallet.BuildConfig.DEFAULT_CROSSMINT_CLIENT_KEY
-                        if (sk.isBlank() || ck.isBlank()) {
-                            localValidationError = "Crossmint keys are only embedded in the PrivateLive APK (zero secrets in public build)."
-                            return@Button
-                        }
-                        val solAddr = state.effectiveOnRampSolAddress
-                        isCreatingCrossmint = true
-                        cmScope.launch {
-                            val res = com.aegis.wallet.ui.payments.CrossmintGoogleApplePayPlugin.createOnrampOrder(
-                                serverApiKey = sk,
-                                clientApiKey = ck,
-                                walletAddress = solAddr,
-                                receiptEmail = customerEmail.ifBlank { "buyer@aegiswallet.app" },
-                                amountUsd = amountText.ifBlank { "10" }
-                            )
-                            isCreatingCrossmint = false
-                            res.onSuccess { order ->
-                                onOpenMoonPayOnRamp(order.checkoutUrl, CryptoAsset.SOL)
-                            }.onFailure { err ->
-                                localValidationError = err.message ?: "Crossmint order creation failed."
-                            }
-                        }
-                    },
-                    enabled = !isCreatingCrossmint,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF059669),
-                        contentColor = Color.White
-                    )
-                ) {
-                    if (isCreatingCrossmint) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Creating Crossmint Order...", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
-                    } else {
-                        Text(
-                            text = "Crossmint Google Pay & Apple Pay (USDC)",
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.labelMedium
+                var showCrossmintKeys by remember { mutableStateOf(false) }
+                var cmClientKey by remember(popupContext) {
+                    mutableStateOf(
+                        com.aegis.wallet.ui.payments.CrossmintGoogleApplePayPlugin.loadClientApiKey(
+                            popupContext,
+                            com.aegis.hotwallet.BuildConfig.DEFAULT_CROSSMINT_CLIENT_KEY
                         )
+                    )
+                }
+                var cmServerKey by remember(popupContext) {
+                    mutableStateOf(
+                        com.aegis.wallet.ui.payments.CrossmintGoogleApplePayPlugin.loadServerApiKey(
+                            popupContext,
+                            com.aegis.hotwallet.BuildConfig.DEFAULT_CROSSMINT_SERVER_KEY
+                        )
+                    )
+                }
+                var solanaUsdc by remember {
+                    mutableStateOf<com.aegis.wallet.ui.payments.CrossmintGoogleApplePayPlugin.SolanaUsdcBalance?>(null)
+                }
+                androidx.compose.runtime.LaunchedEffect(state.effectiveOnRampSolAddress) {
+                    if (state.effectiveOnRampSolAddress.isNotBlank()) {
+                        solanaUsdc = com.aegis.wallet.ui.payments.CrossmintGoogleApplePayPlugin.fetchSolanaUsdcBalance(
+                            state.effectiveOnRampSolAddress
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF064E3B).copy(alpha = 0.25f))
+                        .border(1.dp, Color(0xFF10B981).copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Crossmint Solana USDC (SPL)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF34D399)
+                            )
+                            Text(
+                                text = if (solanaUsdc?.rpcConnected == true) {
+                                    "Solana Mainnet USDC: ${String.format(java.util.Locale.US, "%.2f", solanaUsdc!!.usdcUiAmount)} USDC"
+                                } else {
+                                    "Solana USDC: ${Formatters.shortenAddress(state.effectiveOnRampSolAddress, 8, 6)}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = AegisColors.TextSecondary
+                            )
+                        }
+                        OutlinedButton(onClick = { showCrossmintKeys = !showCrossmintKeys }) {
+                            Text(if (showCrossmintKeys) "Hide Keys" else "API Keys", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    if (showCrossmintKeys || cmClientKey.isBlank() || cmServerKey.isBlank()) {
+                        OutlinedTextField(
+                            value = cmClientKey,
+                            onValueChange = { cmClientKey = it },
+                            label = { Text("Crossmint Client Key (ck_...)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = cmServerKey,
+                            onValueChange = { cmServerKey = it },
+                            label = { Text("Crossmint Server Key (sk_... with orders.create)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                com.aegis.wallet.ui.payments.CrossmintGoogleApplePayPlugin.saveApiKeys(
+                                    popupContext,
+                                    cmClientKey,
+                                    cmServerKey
+                                )
+                                showCrossmintKeys = false
+                                localValidationError = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Save Crossmint Keys", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            localValidationError = null
+                            val sk = cmServerKey.trim()
+                            val ck = cmClientKey.trim()
+                            if (sk.isBlank() || ck.isBlank()) {
+                                showCrossmintKeys = true
+                                localValidationError = "Enter your Crossmint Client Key (ck_...) and Server Key (sk_... with orders.create) above."
+                                return@Button
+                            }
+                            com.aegis.wallet.ui.payments.CrossmintGoogleApplePayPlugin.saveApiKeys(popupContext, ck, sk)
+                            val solAddr = state.effectiveOnRampSolAddress
+                            isCreatingCrossmint = true
+                            cmScope.launch {
+                                val res = com.aegis.wallet.ui.payments.CrossmintGoogleApplePayPlugin.createOnrampOrder(
+                                    serverApiKey = sk,
+                                    clientApiKey = ck,
+                                    walletAddress = solAddr,
+                                    receiptEmail = customerEmail.ifBlank { "buyer@aegiswallet.app" },
+                                    amountUsd = amountText.ifBlank { "10" }
+                                )
+                                isCreatingCrossmint = false
+                                res.onSuccess { order ->
+                                    onOpenMoonPayOnRamp(order.checkoutUrl, CryptoAsset.SOL)
+                                }.onFailure { err ->
+                                    localValidationError = err.message ?: "Crossmint order creation failed."
+                                }
+                            }
+                        },
+                        enabled = !isCreatingCrossmint,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF059669),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        if (isCreatingCrossmint) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Connecting Crossmint Solana USDC...", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                        } else {
+                            Text(
+                                text = "Crossmint Google Pay & Apple Pay (Solana USDC)",
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
                 }
 
