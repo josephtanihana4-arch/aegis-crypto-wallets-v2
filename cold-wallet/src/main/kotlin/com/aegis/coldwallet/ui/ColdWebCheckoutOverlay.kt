@@ -255,6 +255,7 @@ fun ColdWebCheckoutOverlay(
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.enableWebViewGooglePay(this)
 
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {

@@ -55,8 +55,9 @@ public final class AegisWalletViewModel: ObservableObject {
     @Published public var rampFiatCurrency: String = "USD"
     @Published public var rampFiatAmountText: String = "100"
     @Published public var selectedPaymentMethodId: String = "apple_pay"
-    @Published public var activeRampUrl: String = "https://paymegate.com"
-    @Published public var rampStatusMessage: String = "Select a payment method or Buy/Sell terminal below."
+    @Published public var activeRampUrl: String = "https://paybox.sh"
+    @Published public var rampStatusMessage: String = "Select Apple Pay, Google Pay, PayBox Plugin, or Buy/Sell terminal below."
+    @Published public var applePayCapability: AegisPayBoxAndApplePayPlugin.ApplePayCapabilityStatus = AegisPayBoxAndApplePayPlugin.shared.detectApplePayCapability()
 
     // MARK: - Trust Wallet V3 Keystore Export Verification
     @Published public var exportedKeystorePreview: String = ""
@@ -376,6 +377,23 @@ public final class AegisWalletViewModel: ObservableObject {
         let amt = Double(rampFiatAmountText) ?? 100.0
 
         switch provider {
+        case .applePay:
+            applePayCapability = AegisPayBoxAndApplePayPlugin.shared.detectApplePayCapability()
+            _ = AegisPayBoxAndApplePayPlugin.shared.buildApplePayRequest(asset: rampAsset, fiatCurrency: rampFiatCurrency, fiatAmount: amt)
+            activeRampUrl = AegisPayBoxAndApplePayPlugin.buildMoonPayApplePayUrl(asset: rampAsset, walletAddress: addr, fiatCurrency: rampFiatCurrency, fiatAmount: amt)
+            rampStatusMessage = "✅ Apple Pay (\(applePayCapability.statusLabel)) • MoonPay \(rampAsset) On-Ramp ready."
+
+        case .googlePay:
+            activeRampUrl = AegisPayBoxAndApplePayPlugin.buildMoonPayGooglePayUrl(asset: rampAsset, walletAddress: addr, fiatCurrency: rampFiatCurrency, fiatAmount: amt)
+            rampStatusMessage = "✅ Google Pay • MoonPay \(rampAsset) On-Ramp opened."
+
+        case .payBox:
+            let pbStatus = await AegisPayBoxAndApplePayPlugin.shared.checkPayBoxPluginStatus()
+            activeRampUrl = AegisPayBoxAndApplePayPlugin.payBoxAppUrl
+            rampStatusMessage = pbStatus.portalReachable
+                ? "✅ PayBox Plugin connected (paybox.sh • \(pbStatus.mcpEndpoint))."
+                : "PayBox Plugin opened (paybox.sh)."
+
         case .payMeGate:
             rampStatusMessage = "Fetching live PayMeGate checkout via public relay..."
             let res = await AegisPayMeGateAndRampApi.shared.requestLivePayMeGateCheckout(

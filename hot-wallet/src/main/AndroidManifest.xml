@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
-    <!-- Native Android Google Pay WebView PaymentRequest intents (Crossmint Onramp Google Pay Guide) -->
+    <!-- Native Android Google Pay & PayBox Plugin WebView PaymentRequest + Google Wallet queries -->
     <queries>
         <intent>
             <action android:name="org.chromium.intent.action.PAY" />
@@ -17,6 +17,8 @@
         <intent>
             <action android:name="org.chromium.intent.action.UPDATE_PAYMENT_DETAILS" />
         </intent>
+        <package android:name="com.google.android.apps.walletnfcrel" />
+        <package android:name="com.google.android.gms" />
     </queries>
 
     <application

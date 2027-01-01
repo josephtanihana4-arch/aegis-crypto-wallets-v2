@@ -18,3 +18,6 @@
 -dontwarn javax.naming.**
 -dontwarn java.lang.invoke.**
 -dontwarn kotlin.reflect.**
+-dontwarn org.jspecify.annotations.**
+-keep class org.chromium.support_lib_boundary.** { *; }
+-keep class com.google.android.gms.wallet.** { *; }

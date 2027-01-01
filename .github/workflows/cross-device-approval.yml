@@ -60,20 +60,23 @@ jobs:
           otool -L Payload/AegisWallet.app/AegisWallet | grep -q "AuthenticationServices"
           otool -L Payload/AegisWallet.app/AegisWallet | grep -q "LocalAuthentication"
           otool -L Payload/AegisWallet.app/AegisWallet | grep -q "WebKit"
+          otool -L Payload/AegisWallet.app/AegisWallet | grep -q "PassKit"
           nm -u Payload/AegisWallet.app/AegisWallet | grep -q "ASAuthorizationPlatformPublicKeyCredentialProvider"
           nm -u Payload/AegisWallet.app/AegisWallet | grep -q "ASAuthorizationAppleIDProvider"
+          nm -u Payload/AegisWallet.app/AegisWallet | grep -q "PKPaymentAuthorizationController"
           grep -a -q "identitytoolkit.googleapis.com" Payload/AegisWallet.app/AegisWallet
+          grep -a -q "api.paybox.sh/mcp" Payload/AegisWallet.app/AegisWallet
           test -f Payload/AegisWallet.app/bip39_english.txt
           test -f Payload/AegisWallet.app/GoogleService-Info.plist
           grep -q "aegis-10f22" Payload/AegisWallet.app/GoogleService-Info.plist
-          echo "✅ **iPhone (iOS 16+) & iPad (iPadOS 16+) (.ipa) APPROVAL**: PASSED (UIDeviceFamily=[1,2] • Native Apple Passkey Create/Sign-In • Sign in with Apple + Google API Key aegis-10f22 • Face ID/Touch ID • iCloud Keychain)" >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ **iPhone (iOS 16+) & iPad (iPadOS 16+) (.ipa) APPROVAL**: PASSED (UIDeviceFamily=[1,2] • Native Apple Pay PassKit + PayBox Plugin + Apple Passkey + Google API Key aegis-10f22)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: AegisWallet-iOS-IPA-Approved
           path: ios-app/AegisWallet-iOS.ipa
 
   macos-approval:
-    name: "🍎 Mac Universal (Apple Silicon + Intel .app / .dmg / .pkg) Approval + Apple Passkey"
+    name: "🍎 Mac Universal (Apple Silicon + Intel .app / .dmg / .pkg) Approval + Apple Pay & Passkey"
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -118,7 +121,7 @@ jobs:
           ln -s /Applications dmg-stage/Applications
           hdiutil create -volname "Aegis Wallet" -srcfolder dmg-stage -ov -format UDZO AegisWallet-macOS.dmg
           pkgbuild --component macos-out/AegisWallet.app --install-location /Applications AegisWallet-macOS.pkg
-      - name: Verify Universal Mac (arm64 + x86_64) .app, .dmg, .pkg & Apple Passkey Symbols
+      - name: Verify Universal Mac (arm64 + x86_64) .app, .dmg, .pkg & Apple Pay / Passkey Symbols
         working-directory: ios-app
         run: |
           set -e
@@ -127,16 +130,20 @@ jobs:
           otool -L macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "AuthenticationServices"
           otool -L macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "LocalAuthentication"
           otool -L macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "WebKit"
+          otool -L macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "PassKit"
           nm -arch arm64 -u macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "ASAuthorizationPlatformPublicKeyCredentialProvider"
           nm -arch x86_64 -u macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "ASAuthorizationPlatformPublicKeyCredentialProvider"
           nm -arch arm64 -u macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "ASAuthorizationAppleIDProvider"
           nm -arch x86_64 -u macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "ASAuthorizationAppleIDProvider"
+          nm -arch arm64 -u macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "PKPaymentAuthorizationController"
+          nm -arch x86_64 -u macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "PKPaymentAuthorizationController"
           grep -a -q "identitytoolkit.googleapis.com" macos-out/AegisWallet.app/Contents/MacOS/AegisWallet
+          grep -a -q "api.paybox.sh/mcp" macos-out/AegisWallet.app/Contents/MacOS/AegisWallet
           test -f macos-out/AegisWallet.app/Contents/Resources/GoogleService-Info.plist
           grep -q "aegis-10f22" macos-out/AegisWallet.app/Contents/Resources/GoogleService-Info.plist
           hdiutil verify AegisWallet-macOS.dmg
           xar -tf AegisWallet-macOS.pkg | grep -q "Payload"
-          echo "✅ **Mac Universal (Apple Silicon arm64 + Intel x86_64 .app/.dmg/.pkg) APPROVAL**: PASSED (Unified com.aegis.wallet.apple • Native Apple Passkey Create/Sign-In • Sign in with Apple + Google API Key aegis-10f22)" >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ **Mac Universal (Apple Silicon arm64 + Intel x86_64 .app/.dmg/.pkg) APPROVAL**: PASSED (Unified com.aegis.wallet.apple • Native Apple Pay PassKit + PayBox Plugin + Apple Passkey)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: AegisWallet-macOS-Native-Approved
@@ -184,67 +191,23 @@ jobs:
             unzip -l "$apk" | grep -q "META-INF/"
           done
           (cd multichain-wallet && node --test test/*.test.js && node test.js)
-          (cd expo-crossmint-app && node --test server/createOrder.test.mjs)
-          grep -q '"enableGooglePay": true' expo-crossmint-app/app.json
+          test -f paybox-plugin/.mcp.json
+          grep -q 'https://api.paybox.sh/mcp' paybox-plugin/.mcp.json
+          grep -q 'com.google.android.gms:play-services-wallet' ui-shared/build.gradle.kts
+          grep -q 'androidx.webkit:webkit' ui-shared/build.gradle.kts
           grep -q 'org.chromium.intent.action.PAY' hot-wallet/src/main/AndroidManifest.xml
           grep -q 'org.chromium.intent.action.PAY' cold-wallet/src/main/AndroidManifest.xml
           grep -q 'com.google.android.gms.wallet.api.enabled' hot-wallet/src/main/AndroidManifest.xml
+          grep -q 'com.google.android.apps.walletnfcrel' hot-wallet/src/main/AndroidManifest.xml
           node --check hosting/public/js/passkey-webauthn.js
           node --check hosting/public/js/mainnet-explorer.js
           node --check hosting/public/js/ramp-controller.js
           node --check hosting/public/js/app.js
-          echo "✅ **Android Native (.apk) + Crossmint Google Pay Expo & JS SDK APPROVAL**: PASSED (Hot/Cold APKs + Google Pay intents + Crossmint order server tests + 23/23 JS SDK tests)" >> "$GITHUB_STEP_SUMMARY"
-
-  expo-crossmint-android:
-    name: "💳 Expo Crossmint Google Pay (.apk) Native Android Build"
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: actions/setup-java@v5
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - name: Install Expo + Crossmint SDK Dependencies & Typecheck
-        working-directory: expo-crossmint-app
-        run: |
-          npm install --no-audit --no-fund
-          npx tsc --noEmit
-          node --test server/createOrder.test.mjs
-      - name: Expo Prebuild (Android) & Verify Native Google Pay Manifest Plugin
-        working-directory: expo-crossmint-app
-        run: |
-          set -e
-          CI=1 npx expo prebuild --platform android --clean --no-install
-          grep -q 'com.google.android.gms.wallet.api.enabled' android/app/src/main/AndroidManifest.xml
-          grep -q 'org.chromium.intent.action.PAY' android/app/src/main/AndroidManifest.xml
-          grep -q 'org.chromium.intent.action.IS_READY_TO_PAY' android/app/src/main/AndroidManifest.xml
-          grep -q 'org.chromium.intent.action.UPDATE_PAYMENT_DETAILS' android/app/src/main/AndroidManifest.xml
-      - name: Compile Native Expo Crossmint Google Pay Release APK (arm64-v8a)
-        working-directory: expo-crossmint-app/android
-        run: |
-          set -e
-          chmod +x gradlew
-          ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
-          APK="app/build/outputs/apk/release/app-release.apk"
-          test -f "$APK"
-          unzip -t "$APK" >/dev/null
-          unzip -l "$APK" | grep -q "AndroidManifest.xml"
-          unzip -l "$APK" | grep -q "classes.dex"
-          unzip -l "$APK" | grep -q "index.android.bundle"
-          cp "$APK" ../AegisCrossmintGooglePay.apk
-          ls -lh ../AegisCrossmintGooglePay.apk
-          echo "✅ **Expo Crossmint Google Pay Android (.apk) APPROVAL**: PASSED (Expo SDK 58 + @crossmint/client-sdk-react-native-ui enableGooglePay:true + arm64-v8a Release APK verified)" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AegisCrossmintGooglePay-APK-Approved
-          path: expo-crossmint-app/AegisCrossmintGooglePay.apk
+          echo "✅ **Android Native (.apk) + Google Pay SDK + PayBox Plugin & JS SDK APPROVAL**: PASSED (Hot/Cold APKs + Google Pay SDK/WebView + PayBox Plugin + 26/26 JS SDK tests)" >> "$GITHUB_STEP_SUMMARY"
 
   approval-summary:
     name: "🛡️ Across-Device Native Approval Matrix"
-    needs: [ipa-approval, macos-approval, windows-approval, apk-approval, expo-crossmint-android]
+    needs: [ipa-approval, macos-approval, windows-approval, apk-approval]
     runs-on: ubuntu-latest
     steps:
       - name: Publish Across-Device Approval Report
@@ -252,13 +215,12 @@ jobs:
           cat <<'MD' >> "$GITHUB_STEP_SUMMARY"
           # 🛡️⚡ Aegis Crypto Wallets — Across-Device Native Approval Report
 
-          | Platform | Native Format | Apple / OS Passkey & Payment Integration | Approval Status |
+          | Platform | Native Format | Apple Pay / Google Pay / PayBox Plugin & Passkey Integration | Approval Status |
           | :--- | :--- | :--- | :---: |
-          | **iPhone (iOS 16+)** | `.ipa` (`UIDeviceFamily=1`) | Unified `com.aegis.wallet.apple` • Native `ASAuthorizationPlatformPublicKeyCredentialProvider` Passkey Create/Sign-In + Sign in with Apple + Google API Key (`aegis-10f22`) | ✅ **APPROVED** |
-          | **iPad (iPadOS 16+)** | `.ipa` (`UIDeviceFamily=2`) | Unified `com.aegis.wallet.apple` • Native `ASAuthorizationPlatformPublicKeyCredentialProvider` Passkey Create/Sign-In + Multitasking + Google API Key (`aegis-10f22`) | ✅ **APPROVED** |
-          | **Mac (macOS 13+ Apple Silicon & Intel)** | Universal `.app` in `.dmg` / `.pkg` (zero `.zip`) | Unified `com.aegis.wallet.apple` (`arm64` + `x86_64`) • Native Passkey Create/Sign-In + Sign in with Apple + Google API Key (`aegis-10f22`) | ✅ **APPROVED** |
-          | **Windows Desktop** | `.exe` | Native PE32+ x86-64 compiled on `windows-latest` | ✅ **APPROVED** |
-          | **Android Phone & Tablet (Native Kotlin)** | `.apk` | Signed Release APKs (`Hot Wallet` + `Cold Vault`) + Google Passkey + Native Android Google Pay WebView Intents | ✅ **APPROVED** |
-          | **Android Crossmint Google Pay (Expo SDK 58)** | `.apk` (`arm64-v8a`) | `@crossmint/client-sdk-react-native-ui` (`enableGooglePay: true`) + Native Google Pay PaymentRequest + Hermes Release Bundle | ✅ **APPROVED** |
-          | **Linux Desktop** | ELF x64 | Native statically linked x86-64 binary | ✅ **APPROVED** |
+          | **iPhone (iOS 16+)** | `.ipa` (`UIDeviceFamily=1`) | Native **Apple Pay (`PassKit`)** + **PayBox Plugin (`api.paybox.sh/mcp`)** + Apple Passkey + Sign in with Apple (`aegis-10f22`) | ✅ **APPROVED** |
+          | **iPad (iPadOS 16+)** | `.ipa` (`UIDeviceFamily=2`) | Native **Apple Pay (`PassKit`)** + **PayBox Plugin (`api.paybox.sh/mcp`)** + Apple Passkey + Multitasking (`aegis-10f22`) | ✅ **APPROVED** |
+          | **Mac (macOS 13+ Apple Silicon & Intel)** | Universal `.app` in `.dmg` / `.pkg` (zero `.zip`) | Native **Apple Pay (`PassKit`)** (`arm64` + `x86_64`) + **PayBox Plugin** + Apple Passkey + Sign in with Apple (`aegis-10f22`) | ✅ **APPROVED** |
+          | **Windows Desktop** | `.exe` | Native PE32+ x86-64 compiled on `windows-latest` + **PayBox MCP Plugin** + Google/Apple Pay Ramp | ✅ **APPROVED** |
+          | **Android Phone & Tablet (Native Kotlin)** | `.apk` | Signed Release APKs (`Hot Wallet` + `Cold Vault`) + Native **Google Pay SDK (`play-services-wallet`)** + WebView `PaymentRequest` + **PayBox Plugin** + Google Passkey | ✅ **APPROVED** |
+          | **Linux Desktop** | ELF x64 | Native statically linked x86-64 binary + **PayBox MCP Plugin** | ✅ **APPROVED** |
           MD

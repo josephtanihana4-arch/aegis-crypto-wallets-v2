@@ -48,4 +48,10 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.0")
     implementation("androidx.camera:camera-lifecycle:1.4.0")
     implementation("androidx.camera:camera-view:1.4.0")
+
+    // Native Android Google Pay SDK & WebView PaymentRequest plugin (Google Maven)
+    api("com.google.android.gms:play-services-wallet:19.4.0")
+    api("androidx.webkit:webkit:1.14.0") {
+        exclude(group = "org.jspecify")
+    }
 }

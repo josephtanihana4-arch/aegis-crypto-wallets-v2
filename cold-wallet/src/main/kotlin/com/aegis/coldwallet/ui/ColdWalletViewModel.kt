@@ -236,13 +236,33 @@ class ColdWalletViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun openMoonPayTerminal(isOffRamp: Boolean = false) {
+        val btcAddr = _state.value.pairingPayload?.btcReceiveAddress0.orEmpty()
+        val url = if (isOffRamp) {
+            com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.buildMoonPaySellUrl("btc", btcAddr)
+        } else {
+            com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.buildMoonPayBuyUrl("btc", btcAddr, paymentMethod = "google_pay")
+        }
         _state.update { s ->
             s.copy(
                 activeWebCheckout = ColdWebCheckoutState(
-                    title = if (isOffRamp) "PayBox • MoonPay Off-Ramp (Sell)" else "PayBox • MoonPay On-Ramp (Buy)",
-                    subtitle = if (isOffRamp) "Live MoonPay Crypto-to-Fiat Off-Ramp (BTC / SOL)" else "Live MoonPay Fiat-to-Crypto On-Ramp (BTC / SOL)",
-                    url = if (isOffRamp) com.aegis.coldwallet.BuildConfig.MOONPAY_OFFRAMP_URL else com.aegis.coldwallet.BuildConfig.MOONPAY_ONRAMP_URL,
-                    modeBadge = if (isOffRamp) "MOONPAY SELL" else "MOONPAY BUY",
+                    title = if (isOffRamp) "PayBox • MoonPay Off-Ramp (Sell)" else "PayBox • MoonPay Google Pay On-Ramp",
+                    subtitle = if (isOffRamp) "Live MoonPay Crypto-to-Fiat Off-Ramp (BTC / SOL)" else "Live Google Pay & MoonPay Fiat-to-Crypto On-Ramp (BTC / SOL)",
+                    url = url,
+                    modeBadge = if (isOffRamp) "MOONPAY SELL" else "GOOGLE PAY",
+                    order = null
+                )
+            )
+        }
+    }
+
+    fun openPayBoxPluginTerminal(title: String, subtitle: String, url: String, modeBadge: String) {
+        _state.update { s ->
+            s.copy(
+                activeWebCheckout = ColdWebCheckoutState(
+                    title = title,
+                    subtitle = subtitle,
+                    url = url,
+                    modeBadge = modeBadge,
                     order = null
                 )
             )

@@ -216,7 +216,33 @@ fun PaymentChoicePopup(
                     }
                 }
 
-                // PayBox • MoonPay + ChangeNOW Live On-Ramp Quick Buttons
+                // Live Native Google Pay SDK & PayBox Plugin Status + Quick Launchers
+                val popupContext = androidx.compose.ui.platform.LocalContext.current
+                var gpayStatus by remember {
+                    mutableStateOf<com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.GooglePayDeviceStatus?>(null)
+                }
+                androidx.compose.runtime.LaunchedEffect(popupContext) {
+                    gpayStatus = com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.checkGooglePayStatus(popupContext)
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StatusPill(
+                        text = gpayStatus?.statusLabel ?: "CHECKING GOOGLE PAY...",
+                        color = if (gpayStatus?.isReadyToPay == true || gpayStatus?.webViewPaymentRequestSupported == true) {
+                            AegisColors.SuccessGreen
+                        } else {
+                            AegisColors.SolanaMint
+                        }
+                    )
+                    StatusPill("APPLE PAY PLUGIN", AegisColors.ColdCyan)
+                    StatusPill("PAYBOX PLUGIN", AegisColors.SolanaPurple)
+                }
+
+                // 1-Tap Google Pay • Apple Pay • PayBox Plugin • ChangeNOW Live On-Ramp Buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -229,10 +255,72 @@ fun PaymentChoicePopup(
                             } else {
                                 state.effectiveOnRampSolAddress
                             }
-                            val encodedAddr = java.net.URLEncoder.encode(addr, "UTF-8")
-                            val fiat = currency.lowercase(java.util.Locale.US)
-                            val url = "https://buy.moonpay.com/v2/buy?currencyCode=$code&baseCurrencyCode=$fiat&walletAddress=$encodedAddr"
+                            val url = com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.buildMoonPayBuyUrl(
+                                assetCode = code,
+                                walletAddress = addr,
+                                fiatCurrency = currency,
+                                fiatAmount = amountText,
+                                paymentMethod = "google_pay"
+                            )
                             onOpenMoonPayOnRamp(url, targetAsset)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF1A73E8),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        ProviderLogoIcon(key = "googlepay", contentDescription = "Google Pay", sizeDp = 18)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Google Pay ${targetAsset.name}",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val code = if (targetAsset == CryptoAsset.BTC) "btc" else "sol"
+                            val addr = if (targetAsset == CryptoAsset.BTC) {
+                                state.effectiveOnRampBtcAddress
+                            } else {
+                                state.effectiveOnRampSolAddress
+                            }
+                            val url = com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.buildMoonPayBuyUrl(
+                                assetCode = code,
+                                walletAddress = addr,
+                                fiatCurrency = currency,
+                                fiatAmount = amountText,
+                                paymentMethod = "apple_pay"
+                            )
+                            onOpenMoonPayOnRamp(url, targetAsset)
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF111827),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        ProviderLogoIcon(key = "applepay", contentDescription = "Apple Pay", sizeDp = 18)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Apple Pay ${targetAsset.name}",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            onOpenMoonPayOnRamp(
+                                com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.PAYBOX_APP_URL,
+                                targetAsset
+                            )
                         },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(
@@ -242,12 +330,12 @@ fun PaymentChoicePopup(
                     ) {
                         Image(
                             painter = painterResource(id = UiSharedR.drawable.ic_provider_moonpay),
-                            contentDescription = "MoonPay",
+                            contentDescription = "PayBox Plugin",
                             modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "MoonPay Buy ${targetAsset.name}",
+                            text = "PayBox Plugin",
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.labelMedium
                         )

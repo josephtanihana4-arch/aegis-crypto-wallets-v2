@@ -67,22 +67,51 @@
     return s;
   }
 
-  function buildMoonPayBuyUrl({ asset, walletAddress, amount, currency }) {
+  const PAYBOX_APP_URL = 'https://paybox.sh';
+  const PAYBOX_MCP_URL = 'https://api.paybox.sh/mcp';
+
+  async function detectWalletPayPlugins() {
+    const applePaySupported = Boolean(global.ApplePaySession && typeof global.ApplePaySession.canMakePayments === 'function' && global.ApplePaySession.canMakePayments());
+    let googlePaySupported = false;
+    if (typeof global.PaymentRequest === 'function') {
+      try {
+        const req = new global.PaymentRequest(
+          [{ supportedMethods: 'https://google.com/pay', data: { apiVersion: 2, apiVersionMinor: 0, allowedPaymentMethods: [{ type: 'CARD', parameters: { allowedAuthMethods: ['PAN_ONLY', 'CRYPTOGRAM_3DS'], allowedCardNetworks: ['VISA', 'MASTERCARD'] } }] } }],
+          { total: { label: 'Check', amount: { currency: 'USD', value: '1.00' } } }
+        );
+        googlePaySupported = Boolean(await req.canMakePayment());
+      } catch (_) {
+        googlePaySupported = false;
+      }
+    }
+    return { applePaySupported, googlePaySupported, payBoxUrl: PAYBOX_APP_URL, payBoxMcpUrl: PAYBOX_MCP_URL };
+  }
+
+  function buildMoonPayBuyUrl({ asset, walletAddress, amount, currency, paymentMethod }) {
     const a = String(asset || 'BTC').toUpperCase();
     const addr = validAddr(a, walletAddress);
-    const u = new URL('https://buy.moonpay.com');
+    const u = new URL('https://buy.moonpay.com/v2/buy');
     u.searchParams.set('currencyCode', a.toLowerCase());
     u.searchParams.set('baseCurrencyCode', String(currency || 'USD').toLowerCase());
     if (Number(amount) > 0) u.searchParams.set('baseCurrencyAmount', String(amount));
     if (addr) u.searchParams.set('walletAddress', addr);
+    if (paymentMethod) u.searchParams.set('paymentMethod', String(paymentMethod).trim().toLowerCase());
     u.searchParams.set('theme', 'dark');
     return u.toString();
+  }
+
+  function buildMoonPayGooglePayUrl(opts) {
+    return buildMoonPayBuyUrl({ ...(opts || {}), paymentMethod: 'google_pay' });
+  }
+
+  function buildMoonPayApplePayUrl(opts) {
+    return buildMoonPayBuyUrl({ ...(opts || {}), paymentMethod: 'apple_pay' });
   }
 
   function buildMoonPaySellUrl({ asset, walletAddress, amount, currency }) {
     const a = String(asset || 'BTC').toUpperCase();
     const addr = validAddr(a, walletAddress);
-    const u = new URL('https://sell.moonpay.com');
+    const u = new URL('https://sell.moonpay.com/v2/sell');
     u.searchParams.set('baseCurrencyCode', a.toLowerCase());
     u.searchParams.set('quoteCurrencyCode', String(currency || 'USD').toLowerCase());
     if (addr) u.searchParams.set('refundWalletAddress', addr);
@@ -193,5 +222,5 @@
     return { appServiceFeeUsd: feeUsd, bitcoin: { theoreticalSats: btcSats, p2wpkhDustLimitSats: 294, appliedOnChain: btcSats >= 294, onChainSats: btcSats >= 294 ? btcSats : 0 }, solana: { calculatedLamports: solLamports, rentExemptMinimumLamports: 890880 } };
   }
 
-  global.AegisRamp = { PAYMEGATE_RELAY_URL, PAYMEGATE_20_METHODS, checkRelayHealth, fetchLivePaymentMethods, createPayMeGateOrder, buildMoonPayBuyUrl, buildMoonPaySellUrl, fetchChangeNowQuote, parsePaymentUri, encodeMultipartFramesV2, verifyAirGapInput, evaluateFeePolicy };
+  global.AegisRamp = { PAYMEGATE_RELAY_URL, PAYMEGATE_20_METHODS, PAYBOX_APP_URL, PAYBOX_MCP_URL, detectWalletPayPlugins, checkRelayHealth, fetchLivePaymentMethods, createPayMeGateOrder, buildMoonPayBuyUrl, buildMoonPayGooglePayUrl, buildMoonPayApplePayUrl, buildMoonPaySellUrl, fetchChangeNowQuote, parsePaymentUri, encodeMultipartFramesV2, verifyAirGapInput, evaluateFeePolicy };
 })(window);

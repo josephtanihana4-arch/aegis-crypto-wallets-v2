@@ -266,6 +266,7 @@ fun PayMeGateWebCheckoutOverlay(
                         val cm = CookieManager.getInstance()
                         cm.setAcceptCookie(true)
                         cm.setAcceptThirdPartyCookies(this, true)
+                        com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.enableWebViewGooglePay(this)
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {

@@ -15,6 +15,7 @@ const bitcoinApi = require('./src/network/bitcoinApi');
 const solanaRpc = require('./src/network/solanaRpc');
 const rampApi = require('./src/network/rampApi');
 const appleGoogleAuth = require('./src/auth/appleGoogleAuth');
+const payboxPlugin = require('./src/plugins/payboxPlugin');
 
 function createReceiveWallet(network = 'bitcoin', options = {}) {
   return restoreReceiveWallet(bip39.generateMnemonic(options.strengthBits === 256 ? 256 : 128), network, options);
@@ -60,5 +61,6 @@ module.exports = {
   airgap,
   network: { bitcoinApi, solanaRpc, rampApi },
   auth: { appleGoogleAuth },
-  hash, bech32, secp256k1, bip39, bip32, keystore, bitcoinAddress, bitcoinTx, psbt, solanaTx, bitcoinApi, solanaRpc, rampApi, appleGoogleAuth,
+  plugins: { payboxPlugin },
+  hash, bech32, secp256k1, bip39, bip32, keystore, bitcoinAddress, bitcoinTx, psbt, solanaTx, bitcoinApi, solanaRpc, rampApi, appleGoogleAuth, payboxPlugin,
 };

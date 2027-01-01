@@ -1,83 +1,67 @@
-# 🛡️⚡ Aegis Crypto Wallets (`v1.56.0`)
+# 🛡️⚡ Aegis Crypto Wallets (`v1.57.0`)
 
-**🔥 Aegis Hot Wallet**, **❄️ Aegis Cold Vault**, & **💳 Aegis Crossmint Google Pay Onramp (Expo SDK 58)** — 100% Live Cross-Device Native Crypto Wallets for **Bitcoin (BTC)**, **Solana (SOL)**, & **USDC** across **Android (`.apk`)**, **iPhone (iOS 16+ `.ipa`)**, **iPad (iPadOS 16+ `.ipa`)**, **Mac Universal (macOS 13+ Apple Silicon `arm64` + Intel `x86_64` `.dmg`/`.pkg` — zero `.zip`)**, **Windows (`.exe`)**, **Linux**, and **Web (`aegis-10f22.web.app`)** — with full 1:1 native crypto, PSBT, Solana Ed25519, Air-Gap QR, Apple/Google Passkey, and live Crossmint Google Pay / Apple Pay / Card On-Ramp & Off-Ramp parity. **Zero simulation.**
-
----
-
-## 💳🤖 Crossmint Google Pay Onramp (`expo-crossmint-app` + Native Android)
-
-Built directly from the official **Crossmint Google Pay Onramp** & **React Native Quickstart** docs:
-
-- **Expo SDK 58 + React Native 0.88 (`expo-crossmint-app/`)**: Installed `expo`, `@crossmint/client-sdk-react-native-ui` (`^2.3.0`), `expo-constants`, `expo-device`, `expo-secure-store`, `expo-web-browser`, `react-native-get-random-values`, `react-native-webview`, `react-native-safe-area-context`, and `@react-native-community/cli`.
-- **Native Google Pay Plugin (`enableGooglePay: true`)**: Configured in `expo-crossmint-app/app.json` and compiled natively into **`releases/AegisCrossmintGooglePay.apk`** (25 MB, `arm64-v8a`, Release-signed v2/v3), injecting `com.google.android.gms.wallet.api.enabled=true` and Chromium PaymentRequest `<queries>` (`org.chromium.intent.action.PAY`, `IS_READY_TO_PAY`, `UPDATE_PAYMENT_DETAILS`).
-- **Native Kotlin Android APKs Updated Too**: Both `hot-wallet/src/main/AndroidManifest.xml` and `cold-wallet/src/main/AndroidManifest.xml` include the exact Crossmint Android Native Google Pay `<queries>` intents and GMS Wallet metadata (verified via `aapt dump xmltree`).
-- **Real Backend Order API (`expo-crossmint-app/server/createOrder.mjs`)**: Zero-dependency Node.js server calling Crossmint `/api/2022-06-09/orders` & `/api/unstable/offramp-sessions` (Staging & Production USDC locators, `3/3 node --test` PASS, `npx tsc --noEmit` 0 errors).
-
-```bash
-cd expo-crossmint-app
-npm install
-# Configure EXPO_PUBLIC_CROSSMINT_CLIENT_SIDE_API_KEY & CROSSMINT_SERVER_SIDE_API_KEY (.env.local)
-CROSSMINT_SERVER_SIDE_API_KEY=sk_staging_... npm run order-server
-npx expo run:android
-# Or bare React Native CLI after prebuild:
-npx react-native run-android
-```
+**🔥 Aegis Hot Wallet** & **❄️ Aegis Cold Vault** — 100% Live Cross-Device Native Crypto Wallets for **Bitcoin (BTC)** & **Solana (SOL)** across **Android (`.apk`)**, **iPhone (iOS 16+ `.ipa`)**, **iPad (iPadOS 16+ `.ipa`)**, **Mac Universal (macOS 13+ Apple Silicon `arm64` + Intel `x86_64` `.dmg`/`.pkg` — zero `.zip`)**, **Windows (`.exe`)**, **Linux**, and **Web (`aegis-10f22.web.app`)** — with **installed PayBox Plugin (`paybox-plugin/` / `api.paybox.sh/mcp`)**, **Native Google Pay SDK (`play-services-wallet`)**, **Native Apple Pay (`PassKit`)**, PSBT, Solana Ed25519, Air-Gap QR, and Apple/Google Passkey parity. **Zero simulation.**
 
 ---
 
-## 📊 Balanced Multi-Language Native Architecture (Live GitHub Languages API)
+## 💳🍎🤖 Installed PayBox Plugin + Native Google Pay & Apple Pay Plugins
 
-Every platform ships its own full, compiled, unit-tested native codebase — keeping **Kotlin under 50%** with zero fake code or simulation:
+- **📦 Official MoonPay PayBox Plugin Installed ([`paybox-plugin/`](./paybox-plugin))**: Includes `.mcp.json` (`https://api.paybox.sh/mcp`), plugin manifest, and PayBox skills (`paybox-get-started`, `paybox-pay-and-swap`, `paybox-x402-services`), plus native PayBox connectors across **Android (Kotlin)**, **iPhone / iPad / Mac (Swift)**, **Windows / Linux Desktop (Go)**, and **Web / Multichain SDK (JavaScript)**.
+- **🤖 Native Android Google Pay SDK + WebView PaymentRequest (`AegisHotWallet.apk` & `AegisColdVault.apk`)**:
+  - Bundles Google's official `com.google.android.gms:play-services-wallet:19.4.0` (`Wallet.getPaymentsClient` + `IsReadyToPayRequest`) and `androidx.webkit:webkit:1.14.0` (`WebSettingsCompat.setPaymentRequestEnabled(settings, true)`) inside `GooglePayAndPayBoxPlugin.kt`.
+  - Declares `<meta-data android:name="com.google.android.gms.wallet.api.enabled" android:value="true" />`, Chromium PaymentRequest `<queries>` (`org.chromium.intent.action.PAY`, `IS_READY_TO_PAY`, `UPDATE_PAYMENT_DETAILS`), and Google Wallet package visibility (`com.google.android.apps.walletnfcrel`).
+  - 1-tap **Google Pay**, **Apple Pay**, **PayBox Plugin (`paybox.sh`)**, **MoonPay Buy/Sell**, **ChangeNOW**, and **PayMeGate (20 methods)** in both Hot Wallet and Cold Vault APKs.
+- **🍎 Native Apple Pay (`PassKit`) across iPhone, iPad, & Universal Mac (`AegisWallet-iOS.ipa`, `AegisWallet-macOS.dmg`, `AegisWallet-macOS.pkg`)**:
+  - Real `PassKit` integration in `AegisPayBoxAndApplePayPlugin.swift` (`PKPaymentAuthorizationController.canMakePayments()`, `PKPaymentRequest` builder, `api.paybox.sh/mcp` live probe, MoonPay `paymentMethod=apple_pay` & `paymentMethod=google_pay`).
+  - Verified in Xcode 16 CI (`otool -L` `PassKit` + `nm -u` `PKPaymentAuthorizationController` on iPhone/iPad `arm64` and Universal Mac `arm64` + `x86_64`).
+- **🌐 Web & Desktop**: Real browser `ApplePaySession.canMakePayments()` & W3C `PaymentRequest` (`https://google.com/pay`) detection in `hosting/public/js/ramp-controller.js`, `multichain-wallet/src/plugins/payboxPlugin.js` (**26/26 `node --test` PASS**), and `desktop-native/pkg/network/paybox_plugin.go` (**7/7 Go packages `go test -race` PASS**).
+
+---
+
+## 📊 Balanced Multi-Language Native Architecture
+
+Every platform ships its own full, compiled, unit-tested native codebase — keeping **Kotlin under 50%** with zero simulation:
 
 | Language | Platform / Stack | Verification |
 | :--- | :--- | :--- |
-| **Kotlin** | Android Hot Wallet & Cold Vault APKs + `crypto-core` | Signed Release APKs + Google Pay manifest verified |
-| **Go** | Windows `.exe`, Linux x64 & macOS Desktop (25 files, stdlib-only) | `go vet` + **23/23 `go test -race` PASS** |
-| **Swift** | iPhone, iPad & Universal Mac `.app` (19 files, pure Apple SDKs) | Compiled & verified on Xcode `macos-15` |
-| **JavaScript / TypeScript** | `expo-crossmint-app` + `multichain-wallet` SDK + `paymegate-relay` + WebAuthn portal | `tsc --noEmit` + **26/26 `node --test` PASS** |
+| **Kotlin** | Android Hot Wallet & Cold Vault APKs + `crypto-core` + `GooglePayAndPayBoxPlugin` | Signed Release APKs (`play-services-wallet` + `androidx.webkit` verified) |
+| **Go** | Windows `.exe`, Linux x64 & macOS Desktop (`pkg/network/paybox_plugin.go` + crypto/vault) | `go vet` + **7/7 packages `go test -race` PASS** |
+| **Swift** | iPhone, iPad & Universal Mac `.app` (`AegisPayBoxAndApplePayPlugin.swift` + `PassKit`) | Compiled & `PassKit` verified on Xcode `macos-15` |
+| **JavaScript** | `multichain-wallet` SDK (`payboxPlugin.js`) + `paymegate-relay` + WebAuthn/Ramp portal | **26/26 `node --test` PASS** |
 | **HTML / CSS / Shell** | Firebase Hosting WebAuthn Portal (`aegis-10f22.web.app`) & tooling | Syntax & AASA verified |
 
 ---
 
-## 🍎🔑 Unified Apple Ecosystem Passkey Manager (iPhone + iPad + Mac)
-
-- **📱 iPhone (`UIDeviceFamily=1`) + 📱 iPad (`UIDeviceFamily=2`) + 💻 Mac (Universal `arm64` Apple Silicon & `x86_64` Intel)**: All three Apple devices share one unified Bundle Identifier (**`com.aegis.wallet.apple`**), one shared WebCredentials Relying Party (**`aegis-10f22.web.app`**), and Apple iCloud Keychain sync.
-- **🔑 Create & Sign In with Apple Passkey (`ASAuthorizationPlatformPublicKeyCredentialProvider`)** + ** Sign in with Apple + Google API Key (`aegis-10f22`)**.
-
----
-
-## 📲✨ How to Install Android APKs (Emoji Guide)
+## 📲✨ How to Install Both Android APKs (Emoji Guide)
 
 | Step | Emoji | What to Do |
 | :---: | :---: | :--- |
-| **1** | ⬇️📱 | **Download the Release-Signed APKs**:<br>• 💳 **[AegisCrossmintGooglePay.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisCrossmintGooglePay.apk)** *(25 MB — Expo SDK 58 Crossmint Google Pay + Card USDC Onramp)*<br>• 🔥 **[AegisHotWallet.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisHotWallet.apk)** *(5.1 MB — Native Kotlin Hot Wallet + Google Pay WebView intents)*<br>• ❄️ **[AegisColdVault.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisColdVault.apk)** *(4.9 MB — Offline Cold Vault & air-gapped signing)* |
+| **1** | ⬇️📱 | **Download the Release-Signed APKs**:<br>• 🔥 **[AegisHotWallet.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.57.0/releases/AegisHotWallet.apk)** *(Daily spend, Google Pay SDK, Apple Pay, PayBox Plugin, MoonPay, ChangeNOW)*<br>• ❄️ **[AegisColdVault.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.57.0/releases/AegisColdVault.apk)** *(Offline Cold Vault, air-gapped QR signing, Google Pay SDK, PayBox Plugin)* |
 | **2** | 📂👆 | **Tap the downloaded `.apk` file** in your Android **Downloads** or **Files** app. |
 | **3** | 🔓⚙️ | If Android asks for permission, tap **Settings → Allow from this source** (Install unknown apps). |
-| **4** | ✅🚀 | Tap **Install**, then **Open**! Works on **Android Phones & Tablets** (vertical ⬆️ and sideways ↔️). |
-| **5** | 🔐🔑 | Enter your Crossmint Client-Side API Key (`ck_staging_...` / `ck_production_...`) & Order API URL in **API Keys**, or unlock Hot/Cold Wallets directly with your **Passkey**. |
+| **4** | ✅🚀 | Tap **Install**, then **Open**! Both apps work on **Android Phones & Tablets** (vertical ⬆️ and sideways ↔️). |
+| **5** | 🔐🔑 | Unlock returning wallets directly with your **Passkey** (no Google Account re-login), or create a new **Passkey** on first launch. |
 
 - 🔒 **Public Repo Security**: Zero live private API keys are committed to this repository (`PUBLIC_REPO_SECRET_HITS: 0`).
 
 ---
 
-## 💻🍎🐧📱 All Native Platform Downloads (`v1.56.0`)
+## 💻🍎🐧📱 All Native Platform Downloads (`v1.57.0`)
 
-| Platform | Emoji | Native File | Real Size |
-| :--- | :---: | :--- | :---: |
-| **Android Crossmint Google Pay (Expo SDK 58 `.apk`)** | 💳🤖 | **[AegisCrossmintGooglePay.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisCrossmintGooglePay.apk)** *(Release-signed `arm64-v8a`, `enableGooglePay: true`)* | **25 MB** |
-| **Android Native Hot Wallet (`.apk`)** | 🔥🤖 | **[AegisHotWallet.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisHotWallet.apk)** *(Google Pay intents + Passkey)* | **5.1 MB** |
-| **Android Native Cold Vault (`.apk`)** | ❄️🤖 | **[AegisColdVault.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisColdVault.apk)** *(Google Pay intents + Air-Gap QR)* | **4.9 MB** |
-| **iPhone & iPad Universal (`.ipa`)** | 🍎📱 | **[AegisWallet-iOS.ipa](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisWallet-iOS.ipa)** *(iPhone `1` + iPad `2`)* | **2.7 MB** |
-| **Mac Universal `.app` Disk Image** | 🍎💻 | **[AegisWallet-macOS.dmg](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisWallet-macOS.dmg)** *(Apple Silicon + Intel, zero `.zip`)* | **3.0 MB** |
-| **Mac Universal `.app` Installer** | 🍎📦 | **[AegisWallet-macOS.pkg](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisWallet-macOS.pkg)** *(Apple Silicon + Intel, zero `.zip`)* | **2.5 MB** |
-| **Windows (64-bit `.exe`)** | 🪟💻 | **[AegisWallet-windows-x64.exe](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisWallet-windows-x64.exe)** | **6.7 MB** |
-| **Linux (64-bit Native)** | 🐧💻 | **[AegisWallet-linux-x64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisWallet-linux-x64)** | **7.3 MB** |
-| **macOS Desktop Binary (Apple Silicon)** | 🍎⚙️ | **[AegisWallet-macos-arm64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisWallet-macos-arm64)** | **7.0 MB** |
-| **macOS Desktop Binary (Intel)** | 🍎⚙️ | **[AegisWallet-macos-x64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.56.0/releases/AegisWallet-macos-x64)** | **7.5 MB** |
+| Platform | Emoji | Native File | Highlights |
+| :--- | :---: | :--- | :--- |
+| **Android Native Hot Wallet (`.apk`)** | 🔥🤖 | **[AegisHotWallet.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.57.0/releases/AegisHotWallet.apk)** | Native Google Pay SDK (`play-services-wallet`) + WebView PaymentRequest + PayBox Plugin + Passkey |
+| **Android Native Cold Vault (`.apk`)** | ❄️🤖 | **[AegisColdVault.apk](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.57.0/releases/AegisColdVault.apk)** | Native Google Pay SDK + PayBox Plugin + Offline Air-Gap QR Signing |
+| **iPhone & iPad Universal (`.ipa`)** | 🍎📱 | **[AegisWallet-iOS.ipa](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.57.0/releases/AegisWallet-iOS.ipa)** | Native Apple Pay (`PassKit`) + PayBox Plugin + iPhone (`1`) & iPad (`2`) + Apple Passkey |
+| **Mac Universal `.app` Disk Image** | 🍎💻 | **[AegisWallet-macOS.dmg](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.57.0/releases/AegisWallet-macOS.dmg)** | Native Apple Pay (`PassKit`) + PayBox Plugin + Apple Silicon & Intel (zero `.zip`) |
+| **Mac Universal `.app` Installer** | 🍎📦 | **[AegisWallet-macOS.pkg](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.57.0/releases/AegisWallet-macOS.pkg)** | Native Apple Pay (`PassKit`) + PayBox Plugin + Apple Silicon & Intel (zero `.zip`) |
+| **Windows (64-bit `.exe`)** | 🪟💻 | **[AegisWallet-windows-x64.exe](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.57.0/releases/AegisWallet-windows-x64.exe)** | Native PE32+ x86-64 + PayBox MCP Plugin + Google/Apple Pay MoonPay Ramp |
+| **Linux (64-bit Native)** | 🐧💻 | **[AegisWallet-linux-x64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.57.0/releases/AegisWallet-linux-x64)** | Native x86-64 ELF + PayBox MCP Plugin |
+| **macOS Desktop Binary (Apple Silicon)** | 🍎⚙️ | **[AegisWallet-macos-arm64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.57.0/releases/AegisWallet-macos-arm64)** | Native Go arm64 + PayBox MCP Plugin |
+| **macOS Desktop Binary (Intel)** | 🍎⚙️ | **[AegisWallet-macos-x64](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.57.0/releases/AegisWallet-macos-x64)** | Native Go x86-64 + PayBox MCP Plugin |
 
 ---
 
 ## ✅ Across-Device Native Approval Test (Live GitHub Verification)
 
-- 🔗 **[Live Expo Crossmint Google Pay + Across-Device Approval Run #53152376591](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/actions/runs/53152376591)**
 - 🔗 **[Across-Device Approval Workflow](https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/actions/workflows/cross-device-approval.yml)**

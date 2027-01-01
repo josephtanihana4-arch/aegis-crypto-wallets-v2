@@ -93,6 +93,7 @@ fun ColdOnRampTab(
     ) -> Unit,
     onOpenChangeNowTerminal: (Boolean) -> Unit = {},
     onOpenMoonPayTerminal: (Boolean) -> Unit = {},
+    onOpenPayBoxPlugin: (title: String, subtitle: String, url: String, modeBadge: String) -> Unit = { _, _, _, _ -> },
     onOpenSettings: () -> Unit,
     onCopy: (String, String) -> Unit
 ) {
@@ -448,7 +449,14 @@ fun ColdOnRampTab(
         }
     }
 
-    // Live PayBox x MoonPay On-Ramp (Buy) & Off-Ramp (Sell) Terminal
+    // Live PayBox Plugin • Google Pay • Apple Pay • MoonPay On-Ramp & Off-Ramp
+    val coldCtx = androidx.compose.ui.platform.LocalContext.current
+    var coldGpayStatus by remember {
+        mutableStateOf<com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.GooglePayDeviceStatus?>(null)
+    }
+    LaunchedEffect(coldCtx) {
+        coldGpayStatus = com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.checkGooglePayStatus(coldCtx)
+    }
     SectionCard(borderColor = AegisColors.SolanaPurple.copy(alpha = 0.7f)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
@@ -458,29 +466,78 @@ fun ColdOnRampTab(
             ) {
                 Image(
                     painter = painterResource(id = UiSharedR.drawable.ic_provider_moonpay),
-                    contentDescription = "MoonPay",
+                    contentDescription = "PayBox MoonPay Plugin",
                     modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
                 )
                 Text(
-                    text = "PayBox • MoonPay Plugin",
+                    text = "PayBox • Google Pay • Apple Pay Plugin",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = AegisColors.SolanaPurple,
                     modifier = Modifier.weight(1f)
                 )
-                StatusPill("MOONPAY LIVE", AegisColors.SolanaPurple)
+                StatusPill(
+                    text = coldGpayStatus?.statusLabel ?: "PAYBOX LIVE",
+                    color = if (coldGpayStatus?.isReadyToPay == true) AegisColors.SuccessGreen else AegisColors.SolanaPurple
+                )
             }
             Text(
-                text = "Live MoonPay On-Ramp (Buy) & Off-Ramp (Sell) for Bitcoin (BTC) & Solana (SOL) directly in-app (zero simulation).",
+                text = "Installed PayBox Plugin (paybox.sh) with native Google Pay SDK, WebView PaymentRequest, Apple Pay, and MoonPay BTC/SOL On-Ramp & Off-Ramp (zero simulation).",
                 style = MaterialTheme.typography.bodySmall,
                 color = AegisColors.TextSecondary
             )
+            val targetAddr = if (selectedAsset == "SOL") pairing.solanaAddress else pairing.btcReceiveAddress0
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        val url = com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.buildMoonPayBuyUrl(
+                            assetCode = selectedAsset,
+                            walletAddress = targetAddr,
+                            fiatCurrency = currency,
+                            fiatAmount = amountText,
+                            paymentMethod = "google_pay"
+                        )
+                        onOpenPayBoxPlugin("Google Pay • MoonPay ($selectedAsset)", "Native Android Google Pay On-Ramp", url, "GOOGLE PAY")
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8), contentColor = Color.White)
+                ) {
+                    ProviderLogoIcon(key = "googlepay", contentDescription = "Google Pay", sizeDp = 16)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Google Pay", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
+                Button(
+                    onClick = {
+                        val url = com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.buildMoonPayBuyUrl(
+                            assetCode = selectedAsset,
+                            walletAddress = targetAddr,
+                            fiatCurrency = currency,
+                            fiatAmount = amountText,
+                            paymentMethod = "apple_pay"
+                        )
+                        onOpenPayBoxPlugin("Apple Pay • MoonPay ($selectedAsset)", "Apple Pay On-Ramp Checkout", url, "APPLE PAY")
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF111827), contentColor = Color.White)
+                ) {
+                    ProviderLogoIcon(key = "applepay", contentDescription = "Apple Pay", sizeDp = 16)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Apple Pay", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                }
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
-                    onClick = { onOpenMoonPayTerminal(false) },
+                    onClick = {
+                        onOpenPayBoxPlugin(
+                            "PayBox Plugin (paybox.sh)",
+                            "Official MoonPay PayBox Non-Custodial Wallet & MCP Plugin",
+                            com.aegis.wallet.ui.payments.GooglePayAndPayBoxPlugin.PAYBOX_APP_URL,
+                            "PAYBOX"
+                        )
+                    },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("MoonPay Buy", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                    Text("PayBox Plugin", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
                 }
                 OutlinedButton(
                     onClick = { onOpenMoonPayTerminal(true) },

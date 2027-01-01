@@ -18,6 +18,9 @@ public final class AegisPayMeGateAndRampApi {
     }
 
     public enum RampProvider: String, CaseIterable, Identifiable {
+        case applePay = "Apple Pay"
+        case googlePay = "Google Pay"
+        case payBox = "PayBox Plugin"
         case payMeGate = "PayMeGate"
         case moonPayBuy = "MoonPay Buy"
         case moonPaySell = "MoonPay Sell"
