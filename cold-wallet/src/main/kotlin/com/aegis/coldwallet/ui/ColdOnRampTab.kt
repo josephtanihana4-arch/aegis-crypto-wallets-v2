@@ -547,6 +547,28 @@ fun ColdOnRampTab(
                     Text("MoonPay Sell", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
                 }
             }
+            var showColdGeminiNeonChat by remember { mutableStateOf(false) }
+            Button(
+                onClick = { showColdGeminiNeonChat = true },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF0EA5E9),
+                    contentColor = Color.White
+                )
+            ) {
+                Text(
+                    text = "AI Help • Gemini 4 Neon + Blockchain.com Detector",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+            if (showColdGeminiNeonChat) {
+                com.aegis.wallet.ui.ai.GeminiNeonChatDialog(
+                    btcAddress = pairing.btcReceiveAddress0,
+                    solAddress = pairing.solanaAddress,
+                    onDismiss = { showColdGeminiNeonChat = false }
+                )
+            }
         }
     }
 }

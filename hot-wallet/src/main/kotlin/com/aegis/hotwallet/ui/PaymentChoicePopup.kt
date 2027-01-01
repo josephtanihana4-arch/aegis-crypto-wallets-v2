@@ -359,6 +359,30 @@ fun PaymentChoicePopup(
                     }
                 }
 
+                // 1-Tap Gemini 4 Neon AI Help + Live Blockchain.com Income & Send Detector
+                var showGeminiNeonChat by remember { mutableStateOf(false) }
+                Button(
+                    onClick = { showGeminiNeonChat = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF0EA5E9),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text(
+                        text = "AI Help • Gemini 4 Neon + Blockchain.com Detector",
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                if (showGeminiNeonChat) {
+                    com.aegis.wallet.ui.ai.GeminiNeonChatDialog(
+                        btcAddress = state.effectiveOnRampBtcAddress,
+                        solAddress = state.effectiveOnRampSolAddress,
+                        onDismiss = { showGeminiNeonChat = false }
+                    )
+                }
+
                 // Cold Vault Settlement Banner when settling straight into Air-Gapped Cold Storage
                 if (state.isColdVaultOnRampTarget) {
                     Column(
