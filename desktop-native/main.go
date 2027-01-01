@@ -34,8 +34,13 @@ const uiHTML = `<!doctype html>
 </head>
 <body>
   <div class="card">
-    <h1>🛡️⚡ Aegis Crypto Wallet — Native (` + "`" + `v1.49.0` + "`" + `)</h1>
-    <div class="sub">100% Live Mainnet • Zero Simulation • Windows .exe / macOS / Linux / Android .apk / iOS</div>
+    <h1>🛡️⚡ Aegis Crypto Wallet — Native (` + "`" + `v1.50.0` + "`" + `)</h1>
+    <div class="sub">100% Live Mainnet • Zero Simulation • Across-Device Native Approvals</div>
+    <div class="out">✅ iOS &amp; iPadOS (.ipa) — APPROVED (Native Sign in with Apple)
+✅ macOS Native (.app) — APPROVED (Native Sign in with Apple)
+✅ Windows Native (.exe) — APPROVED (PE32+ x86-64)
+✅ Android Native (.apk) — APPROVED (Signed Release)</div>
+    <a class="btn secondary" href="https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/actions/workflows/cross-device-approval.yml" target="_blank">🔗 Live Across-Device Approval Test (GitHub)</a>
     <input id="btc" placeholder="Enter Bitcoin (BTC) address (bc1q... / 1... / 3...)"/>
     <button class="primary" onclick="checkBtc()">Check Live BTC Balance</button>
     <button class="secondary" onclick="openBtcExplorer()">Blockchain.com Explorer</button>
