@@ -61,6 +61,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.aegis.wallet.ui.components.Formatters
 import com.aegis.wallet.ui.components.StatusPill
 import com.aegis.wallet.ui.theme.AegisColors
+import kotlinx.coroutines.launch
 
 private enum class PaymentChoiceMode {
     FIAT_ON_RAMP,
@@ -352,6 +353,56 @@ fun PaymentChoicePopup(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "ChangeNOW Buy",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+
+                // Crossmint Native Google Pay & Apple Pay Onramp Button
+                val cmScope = androidx.compose.runtime.rememberCoroutineScope()
+                var isCreatingCrossmint by remember { mutableStateOf(false) }
+                Button(
+                    onClick = {
+                        localValidationError = null
+                        val sk = com.aegis.hotwallet.BuildConfig.DEFAULT_CROSSMINT_SERVER_KEY
+                        val ck = com.aegis.hotwallet.BuildConfig.DEFAULT_CROSSMINT_CLIENT_KEY
+                        if (sk.isBlank() || ck.isBlank()) {
+                            localValidationError = "Crossmint keys are only embedded in the PrivateLive APK (zero secrets in public build)."
+                            return@Button
+                        }
+                        val solAddr = state.effectiveOnRampSolAddress
+                        isCreatingCrossmint = true
+                        cmScope.launch {
+                            val res = com.aegis.wallet.ui.payments.CrossmintGoogleApplePayPlugin.createOnrampOrder(
+                                serverApiKey = sk,
+                                clientApiKey = ck,
+                                walletAddress = solAddr,
+                                receiptEmail = customerEmail.ifBlank { "buyer@aegiswallet.app" },
+                                amountUsd = amountText.ifBlank { "10" }
+                            )
+                            isCreatingCrossmint = false
+                            res.onSuccess { order ->
+                                onOpenMoonPayOnRamp(order.checkoutUrl, CryptoAsset.SOL)
+                            }.onFailure { err ->
+                                localValidationError = err.message ?: "Crossmint order creation failed."
+                            }
+                        }
+                    },
+                    enabled = !isCreatingCrossmint,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF059669),
+                        contentColor = Color.White
+                    )
+                ) {
+                    if (isCreatingCrossmint) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Creating Crossmint Order...", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                    } else {
+                        Text(
+                            text = "Crossmint Google Pay & Apple Pay (USDC)",
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.labelMedium
                         )

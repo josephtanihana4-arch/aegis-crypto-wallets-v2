@@ -159,4 +159,42 @@ public final class AegisPayBoxAndApplePayPlugin {
         comps.queryItems = items
         return comps.url?.absoluteString ?? "https://buy.moonpay.com/v2/buy"
     }
+
+    // MARK: - Crossmint Embedded Checkout (Apple Pay + Google Pay + Card)
+
+    public static func buildCrossmintEmbeddedCheckoutUrl(
+        clientApiKey: String,
+        orderId: String,
+        clientSecret: String,
+        receiptEmail: String = ""
+    ) -> String {
+        let isProd = clientApiKey.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("ck_production_")
+        let base = isProd ? "https://www.crossmint.com" : "https://staging.crossmint.com"
+        var payment: [String: Any] = [
+            "crypto": ["enabled": false],
+            "fiat": [
+                "enabled": true,
+                "allowedMethods": [
+                    "card": true,
+                    "applePay": true,
+                    "googlePay": true
+                ]
+            ],
+            "defaultMethod": "fiat"
+        ]
+        if !receiptEmail.isEmpty {
+            payment["receiptEmail"] = receiptEmail
+        }
+        let paymentData = (try? JSONSerialization.data(withJSONObject: payment)) ?? Data()
+        let paymentStr = String(data: paymentData, encoding: .utf8) ?? "{}"
+
+        var comps = URLComponents(string: "\(base)/sdk/2024-03-05/embedded-checkout")!
+        comps.queryItems = [
+            URLQueryItem(name: "orderId", value: orderId),
+            URLQueryItem(name: "clientSecret", value: clientSecret),
+            URLQueryItem(name: "apiKey", value: clientApiKey),
+            URLQueryItem(name: "payment", value: paymentStr)
+        ]
+        return comps.url?.absoluteString ?? "\(base)/sdk/2024-03-05/embedded-checkout"
+    }
 }
