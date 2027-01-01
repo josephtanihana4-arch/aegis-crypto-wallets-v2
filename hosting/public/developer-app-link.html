@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aegis Developer App Link — com.company.appuser (iOS & Android)</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --border: #1f2937;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px 16px 48px;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    h1 { margin: 0 0 8px; font-size: 26px; }
+    .sub { color: var(--muted); margin: 0 0 22px; font-size: 14px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 15px;
+      color: #e2e8f0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      margin-bottom: 10px;
+    }
+    .row:last-child { margin-bottom: 0; }
+    .label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 2px; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      color: #f1f5f9;
+      word-break: break-all;
+    }
+    .btn {
+      appearance: none;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--accent); color: var(--accent); }
+    .btn-primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+    .btn-primary:hover { background: #1d4ed8; color: #fff; }
+    .btn-green { background: #15803d; border-color: #15803d; color: #fff; }
+    .btn-green:hover { background: #166534; color: #fff; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+    .copied { border-color: var(--green) !important; color: var(--green) !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="badge">CROSSMINT DEVELOPER APP LINK • v1.58.0</div>
+    <h1>iOS &amp; Android Developer App Links</h1>
+    <p class="sub">
+      Copy any link below and paste it directly into your <strong>Crossmint Developer Console</strong>
+      (Integrate → API Keys → Allowed Origins / Redirect URIs / Mobile Apps).
+    </p>
+
+    <div class="card">
+      <h2>🔗 Paste Into Crossmint Developer Console</h2>
+
+      <div class="row">
+        <div>
+          <span class="label">iOS Bundle ID</span>
+          <code id="v-ios-id">com.company.appuser</code>
+        </div>
+        <button class="btn" onclick="copyText('v-ios-id', this)">Copy</button>
+      </div>
+
+      <div class="row">
+        <div>
+          <span class="label">Android Package Name</span>
+          <code id="v-android-id">com.company.appuser</code>
+        </div>
+        <button class="btn" onclick="copyText('v-android-id', this)">Copy</button>
+      </div>
+
+      <div class="row">
+        <div>
+          <span class="label">In-App Deep Link (iOS &amp; Android)</span>
+          <code id="v-scheme">com.company.appuser://</code>
+        </div>
+        <button class="btn" onclick="copyText('v-scheme', this)">Copy</button>
+      </div>
+
+      <div class="row">
+        <div>
+          <span class="label">In-App Callback URI (iOS &amp; Android)</span>
+          <code id="v-callback">com.company.appuser://callback</code>
+        </div>
+        <button class="btn" onclick="copyText('v-callback', this)">Copy</button>
+      </div>
+
+      <div class="row">
+        <div>
+          <span class="label">HTTPS Developer App Link (Universal Link / Allowed Origin)</span>
+          <code id="v-https">https://aegis-10f22.web.app/developer-app-link.html</code>
+        </div>
+        <button class="btn" onclick="copyText('v-https', this)">Copy</button>
+      </div>
+
+      <div class="row">
+        <div>
+          <span class="label">Android Release Signing SHA-256 Fingerprint</span>
+          <code id="v-sha256">E9:6C:E0:5E:1E:70:89:F3:F6:0C:2F:B7:54:04:5E:7F:1D:8D:1B:6D:FE:B1:F7:AD:7D:07:DE:2D:A8:87:9F:60</code>
+        </div>
+        <button class="btn" onclick="copyText('v-sha256', this)">Copy</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>📱 Verified Native Builds (com.company.appuser)</h2>
+      <div class="actions">
+        <a class="btn btn-green" href="https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisAppUser-com.company.appuser.apk" target="_blank" rel="noopener">
+          🤖 Download Android APK (com.company.appuser)
+        </a>
+        <a class="btn btn-primary" href="https://github.com/josephtanihana4-arch/aegis-crypto-wallets-v2/raw/v1.58.0/releases/AegisAppUser-com.company.appuser.ipa" target="_blank" rel="noopener">
+          🍎 Download iOS IPA (com.company.appuser)
+        </a>
+        <a class="btn" href="com.company.appuser://callback">
+          🚀 Test Open App (com.company.appuser://)
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function copyText(id, btn) {
+      const text = document.getElementById(id).textContent.trim();
+      navigator.clipboard.writeText(text).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = "Copied!";
+        btn.classList.add("copied");
+        setTimeout(() => {
+          btn.textContent = orig;
+          btn.classList.remove("copied");
+        }, 1400);
+      });
+    }
+  </script>
+</body>
+</html>

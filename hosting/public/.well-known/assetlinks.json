@@ -1,0 +1,28 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.company.appuser",
+      "sha256_cert_fingerprints": [
+        "E9:6C:E0:5E:1E:70:89:F3:F6:0C:2F:B7:54:04:5E:7F:1D:8D:1B:6D:FE:B1:F7:AD:7D:07:DE:2D:A8:87:9F:60"
+      ]
+    }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.aegis.hotwallet",
+      "sha256_cert_fingerprints": [
+        "E9:6C:E0:5E:1E:70:89:F3:F6:0C:2F:B7:54:04:5E:7F:1D:8D:1B:6D:FE:B1:F7:AD:7D:07:DE:2D:A8:87:9F:60"
+      ]
+    }
+  }
+]
