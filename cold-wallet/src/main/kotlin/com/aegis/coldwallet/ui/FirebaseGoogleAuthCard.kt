@@ -184,6 +184,7 @@ fun ColdGoogleSignInGate(
     val auth = remember { runCatching { FirebaseAuth.getInstance() }.getOrNull() }
     val credentialManager = remember(context) { CredentialManager.create(context) }
     var currentUser by remember { mutableStateOf<FirebaseUser?>(auth?.currentUser) }
+    var isUnlockedByPasskey by remember { mutableStateOf(!ColdDrivePasskeySession.activePasskeySecret.isNullOrBlank()) }
     var isBusy by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var hasDetectedPasskey by remember { mutableStateOf<Boolean?>(null) }
@@ -198,7 +199,7 @@ fun ColdGoogleSignInGate(
         onDispose { auth.removeAuthStateListener(listener) }
     }
 
-    if (currentUser != null) {
+    if (currentUser != null || isUnlockedByPasskey) {
         content()
         return
     }
@@ -241,6 +242,8 @@ fun ColdGoogleSignInGate(
                 detectedOwnerName = cred.id
                 ColdDrivePasskeySession.activePasskeyOwnerName = cred.id
                 ColdDrivePasskeySession.activePasskeySecret = cred.password
+                // One-time Passkey sign-in: unlock directly without Google Account sign-in
+                isUnlockedByPasskey = true
             } else {
                 hasDetectedPasskey = false
             }
@@ -274,9 +277,9 @@ fun ColdGoogleSignInGate(
                 val isReturning = hasDetectedPasskey == true
                 StatusPill(
                     text = when (hasDetectedPasskey) {
-                        true -> "RETURNING USER • PASSKEY DETECTED"
+                        true -> "RETURNING USER • PASSKEY SIGN-IN"
                         false -> "FIRST TIME • CREATE ACCOUNT"
-                        null -> "CHECKING GOOGLE PASSKEY..."
+                        null -> "DETECTING DEVICE PASSKEY..."
                     },
                     color = if (isReturning) AegisColors.SolanaMint else AegisColors.ColdCyan
                 )
@@ -293,9 +296,9 @@ fun ColdGoogleSignInGate(
                 )
                 Text(
                     text = if (isReturning) {
-                        "Your saved Google Passkey was detected. Sign in with Google to automatically restore your unique Cold Vault."
+                        "Returning user detected. Sign in directly with your Passkey — no Google Account login needed."
                     } else {
-                        "First time using Aegis Cold Vault? Create your account with Google & Passkey — every user gets their own unique BTC & SOL vault."
+                        "First time using Aegis Cold Vault? Create your account once, save your Passkey, and next time unlock directly with Passkey."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = AegisColors.TextSecondary,
@@ -303,30 +306,10 @@ fun ColdGoogleSignInGate(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Button(
-                    onClick = { startGoogleSignIn() },
-                    enabled = !isBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AegisColors.ColdCyan,
-                        contentColor = Color(0xFF031922)
-                    )
-                ) {
-                    Text(
-                        text = if (isBusy) {
-                            "Signing In..."
-                        } else if (isReturning) {
-                            "🔑 Continue with Detected Passkey"
-                        } else {
-                            "🆕 Create Account with Google"
-                        },
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                OutlinedButton(
                     onClick = {
                         if (activity == null) {
                             errorMessage = "Activity unavailable."
-                            return@OutlinedButton
+                            return@Button
                         }
                         isBusy = true
                         errorMessage = null
@@ -341,20 +324,35 @@ fun ColdGoogleSignInGate(
                                 detectedOwnerName = cred.id
                                 ColdDrivePasskeySession.activePasskeyOwnerName = cred.id
                                 ColdDrivePasskeySession.activePasskeySecret = cred.password
-                                startGoogleSignIn()
+                                isBusy = false
+                                isUnlockedByPasskey = true
                             } else {
                                 isBusy = false
                                 hasDetectedPasskey = false
                                 errorMessage = res.exceptionOrNull()?.localizedMessage
-                                    ?: "No saved Google Passkey found. Tap 'Create Account with Google' above."
+                                    ?: "No saved Passkey found yet. Tap 'Create Account (First Time)' below."
                             }
                         }
                     },
                     enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AegisColors.ColdCyan,
+                        contentColor = Color(0xFF031922)
+                    )
+                ) {
+                    Text(
+                        text = if (isBusy) "Verifying Passkey..." else "🔑 Sign in with Passkey (No Google Login)",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                OutlinedButton(
+                    onClick = { startGoogleSignIn() },
+                    enabled = !isBusy,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (isReturning) "🔄 Switch Passkey Account" else "🔑 Already Have a Passkey? Sign In",
+                        text = "🆕 First Time? Create Account & Passkey",
                         fontWeight = FontWeight.Bold,
                         color = AegisColors.ColdCyan
                     )
