@@ -398,6 +398,27 @@ fun FirebaseGoogleSignInCard(
         onDispose { auth.removeAuthStateListener(listener) }
     }
 
+    androidx.compose.runtime.LaunchedEffect(currentUser?.uid) {
+        val pk = HotDrivePasskeySession.activePasskeySecret
+        val tok = HotDrivePasskeySession.googleAccessToken
+        val owner = HotDrivePasskeySession.activePasskeyOwnerName.orEmpty()
+        if (currentUser != null && !pk.isNullOrBlank() && !tok.isNullOrBlank()) {
+            isBusy = true
+            val dl = downloadLatestHotWalletFromGoogleDrive(tok)
+            dl.onSuccess { raw ->
+                onImportTrustWalletV3(raw, pk) { res ->
+                    isBusy = false
+                    statusMessage = res.fold(
+                        onSuccess = { "Welcome back $owner! Auto-restored from Google Cloud: $it" },
+                        onFailure = { e -> e.localizedMessage ?: "Auto-restore skipped." }
+                    )
+                }
+            }.onFailure {
+                isBusy = false
+            }
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()

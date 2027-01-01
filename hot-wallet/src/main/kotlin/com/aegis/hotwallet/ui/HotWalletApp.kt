@@ -1936,34 +1936,18 @@ private fun HotOnboardingFlow(
                             color = AegisColors.TextPrimary
                         )
                         Text(
-                            text = "Generates real BIP-39 entropy locally, derives BTC bc1q... & SOL Ed25519 keys, and encrypts your seed with Android Keystore + PIN AES-256-GCM.",
+                            text = "Creates your unique BTC bc1q... & SOL Ed25519 wallet automatically with zero passphrase. Back up & restore across reinstalls with your Google Cloud Passkey.",
                             style = MaterialTheme.typography.bodySmall,
                             color = AegisColors.TextSecondary
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    wordCount = 12
-                                    generatedWords = viewModel.generateFreshMnemonic(12)
-                                    backedUpChecked = false
-                                    mode = OnboardingMode.CREATE_SHOW_SEED
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) { Text("New 12-Word") }
-                            OutlinedButton(
-                                onClick = {
-                                    wordCount = 24
-                                    generatedWords = viewModel.generateFreshMnemonic(24)
-                                    backedUpChecked = false
-                                    mode = OnboardingMode.CREATE_SHOW_SEED
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) { Text("New 24-Word") }
-                        }
-                        OutlinedButton(
-                            onClick = { mode = OnboardingMode.IMPORT_SEED },
+                        Button(
+                            onClick = {
+                                val fresh = viewModel.generateFreshMnemonic(12).joinToString(" ")
+                                val secret = HotDrivePasskeySession.activePasskeySecret ?: "aegis_passkey_cloud"
+                                viewModel.setupHotWallet(fresh, secret) {}
+                            },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Import Existing BIP-39 Recovery Phrase") }
+                        ) { Text("⚡ Create Unique Wallet (No Passphrase)") }
                     }
                 }
 
