@@ -404,9 +404,9 @@ public enum AegisHashUtils {
 
     public static func secureRandomBytes(count: Int) -> Data {
         var out = Data(count: count)
-        _ = out.withUnsafeMutableBytes { ptr in
+        out.withUnsafeMutableBytes { ptr in
             if let base = ptr.baseAddress {
-                SecRandomCopyBytes(kSecRandomDefault, count, base)
+                _ = SecRandomCopyBytes(kSecRandomDefault, count, base)
             }
         }
         return out
@@ -423,21 +423,21 @@ public extension Data {
 
     mutating func appendLE(_ value: UInt16) {
         var le = value.littleEndian
-        withUnsafeBytes(of: &le) { append(contentsOf: $0) }
+        Swift.withUnsafeBytes(of: &le) { append(contentsOf: $0) }
     }
 
     mutating func appendLE(_ value: UInt32) {
         var le = value.littleEndian
-        withUnsafeBytes(of: &le) { append(contentsOf: $0) }
+        Swift.withUnsafeBytes(of: &le) { append(contentsOf: $0) }
     }
 
     mutating func appendLE(_ value: UInt64) {
         var le = value.littleEndian
-        withUnsafeBytes(of: &le) { append(contentsOf: $0) }
+        Swift.withUnsafeBytes(of: &le) { append(contentsOf: $0) }
     }
 
     mutating func appendBE(_ value: UInt32) {
         var be = value.bigEndian
-        withUnsafeBytes(of: &be) { append(contentsOf: $0) }
+        Swift.withUnsafeBytes(of: &be) { append(contentsOf: $0) }
     }
 }

@@ -72,6 +72,16 @@ public enum AegisPsbt {
         }
     }
 
+    public struct RecipientOutput: Equatable {
+        public let address: String
+        public let satoshis: UInt64
+
+        public init(address: String, satoshis: UInt64) {
+            self.address = address
+            self.satoshis = satoshis
+        }
+    }
+
     public struct InspectionSummary: Equatable {
         public let txidPreview: String
         public let inputCount: Int
@@ -79,7 +89,7 @@ public enum AegisPsbt {
         public let totalInputSatoshis: UInt64
         public let totalOutputSatoshis: UInt64
         public let feeSatoshis: UInt64
-        public let recipients: [(address: String, satoshis: UInt64)]
+        public let recipients: [RecipientOutput]
         public let signedInputCount: Int
     }
 
@@ -98,9 +108,9 @@ public enum AegisPsbt {
     // MARK: - Inspect PSBT Offline (Cold Vault Verification)
 
     public static func inspect(_ doc: PsbtDocument, network: AegisBitcoinAddress.Network = .mainnet) -> InspectionSummary {
-        let recipients: [(String, UInt64)] = doc.unsignedTx.outputs.map { out in
+        let recipients: [RecipientOutput] = doc.unsignedTx.outputs.map { out in
             let addr = AegisBitcoinAddress.decodeScriptPubKey(out.scriptPubKey, network: network) ?? "script:\(out.scriptPubKey.aegisHex)"
-            return (addr, out.valueSatoshis)
+            return RecipientOutput(address: addr, satoshis: out.valueSatoshis)
         }
         let signedCount = doc.inputs.filter { !$0.partialSignatures.isEmpty || $0.finalScriptWitness != nil }.count
         return InspectionSummary(
