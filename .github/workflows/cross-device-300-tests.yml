@@ -1,0 +1,23 @@
+name: Across-Device 300-Test Suite (Android • iOS • macOS • Windows • Linux)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  across-device-300-tests:
+    name: Run 300 Across-Device Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Git & Python packaging tools
+        run: |
+          git --version
+          python3 --version
+
+      - name: Run 300 Across-Device Tests (Zero Simulation)
+        run: python3 scripts/cross_device_300_tests.py
