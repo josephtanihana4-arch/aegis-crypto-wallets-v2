@@ -43,14 +43,6 @@ android {
         buildConfigField("String", "CHANGENOW_OFFRAMP_URL", "\"https://changenow.io/sell/bitcoin\"")
         buildConfigField("String", "MOONPAY_ONRAMP_URL", "\"https://buy.moonpay.com/v2/buy\"")
         buildConfigField("String", "MOONPAY_OFFRAMP_URL", "\"https://sell.moonpay.com/v2/sell\"")
-        val defaultCmClientKey = (System.getenv("CROSSMINT_CLIENT_API_KEY") ?: "")
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-        val defaultCmServerKey = (System.getenv("CROSSMINT_SERVER_API_KEY") ?: "")
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-        buildConfigField("String", "DEFAULT_CROSSMINT_CLIENT_KEY", "\"$defaultCmClientKey\"")
-        buildConfigField("String", "DEFAULT_CROSSMINT_SERVER_KEY", "\"$defaultCmServerKey\"")
     }
 
     signingConfigs {

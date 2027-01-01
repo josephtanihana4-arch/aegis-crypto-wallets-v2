@@ -69,7 +69,7 @@ jobs:
           test -f Payload/AegisWallet.app/bip39_english.txt
           test -f Payload/AegisWallet.app/GoogleService-Info.plist
           grep -q "aegis-10f22" Payload/AegisWallet.app/GoogleService-Info.plist
-          echo "✅ **iPhone (iOS 16+) & iPad (iPadOS 16+) (.ipa) APPROVAL**: PASSED (UIDeviceFamily=[1,2] • Native Apple Pay PassKit + PayBox Plugin + Crossmint + Apple Passkey + Google API Key aegis-10f22)" >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ **iPhone (iOS 16+) & iPad (iPadOS 16+) (.ipa) APPROVAL**: PASSED (UIDeviceFamily=[1,2] • Native Apple Pay PassKit + PayBox Plugin + Apple Passkey + Google API Key aegis-10f22)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: AegisWallet-iOS-IPA-Approved
