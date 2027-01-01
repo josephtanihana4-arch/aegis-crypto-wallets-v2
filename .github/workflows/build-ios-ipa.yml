@@ -64,6 +64,8 @@ jobs:
               deploymentTarget: "16.0"
               sources:
                 - AegisWalletApp.swift
+              info:
+                path: Info.plist
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.aegis.hotwallet.ios
@@ -91,17 +93,17 @@ jobs:
           cp "$RUNNER_TEMP/export/AegisWallet.ipa" AegisWallet-iOS-Signed.ipa
           codesign --verify --deep --strict "$RUNNER_TEMP/AegisWallet.xcarchive/Products/Applications/AegisWallet.app"
 
-      - name: Build Unsigned IPA (Fallback when Apple Cert Secrets Not Configured)
+      - name: Build Base IPA (Ready for Feather / ESign / SideStore / zsign On-Device Signing)
         if: steps.sign_check.outputs.can_sign != 'true'
         working-directory: ios-app
         run: |
-          xcodebuild -project AegisWallet.xcodeproj -scheme AegisWallet -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project AegisWallet.xcodeproj -scheme AegisWallet -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
           mkdir -p Payload
           cp -r ~/Library/Developer/Xcode/DerivedData/AegisWallet-*/Build/Products/Release-iphoneos/AegisWallet.app Payload/
-          zip -r AegisWallet-iOS-Unsigned.ipa Payload
+          zip -r AegisWallet-iOS.ipa Payload
 
       - name: Upload Native iOS/iPadOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AegisWallet-iOS-IPA
-          path: ios-app/AegisWallet-iOS-*.ipa
+          path: ios-app/AegisWallet-iOS*.ipa

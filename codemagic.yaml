@@ -1,0 +1,48 @@
+# Codemagic CI/CD — Build & Auto-Sign Native iOS/iPadOS .ipa WITHOUT a PC or Mac
+# Connect this GitHub repo at https://codemagic.io -> Add App Store Connect API Key -> Start Build.
+workflows:
+  ios-signed-ipa:
+    name: Aegis Wallet Signed iOS & iPadOS IPA (No Mac / No PC)
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: codemagic
+    environment:
+      ios_signing:
+        distribution_type: ad_hoc
+        bundle_identifier: com.aegis.hotwallet.ios
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen & Generate Universal iPhone/iPad Project
+        script: |
+          brew install xcodegen
+          cd ios-app
+          cat <<'YAML' > project.yml
+          name: AegisWallet
+          options:
+            bundleIdPrefix: com.aegis
+          targets:
+            AegisWallet:
+              type: application
+              platform: iOS
+              deploymentTarget: "16.0"
+              sources:
+                - AegisWalletApp.swift
+              info:
+                path: Info.plist
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.aegis.hotwallet.ios
+                  TARGETED_DEVICE_FAMILY: "1,2"
+          YAML
+          xcodegen generate
+      - name: Apply Automatic Apple Signing Profiles
+        script: |
+          xcode-project use-profiles --project ios-app/AegisWallet.xcodeproj
+      - name: Build Signed Native .ipa (Real Apple Signature)
+        script: |
+          xcode-project build-ipa \
+            --project ios-app/AegisWallet.xcodeproj \
+            --scheme AegisWallet
+    artifacts:
+      - build/ios/ipa/*.ipa

@@ -34,3 +34,4 @@ payment-service/data/
 # Private non-public builds (never push to public GitHub)
 private-builds/
 node_modules/
+ios-app/zsign
