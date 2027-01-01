@@ -9,10 +9,11 @@ import UIKit
 import AppKit
 #endif
 
-/// Real Apple Ecosystem Account Sign-In + Google API Key Identity Toolkit Exchange
-/// + Native Apple Passwords / iCloud Keychain Passkey Manager (iPhone, iPad, macOS).
-/// ZERO SIMULATION: every Apple ID token, Google Identity Toolkit call, WebAuthn Passkey
-/// registration/assertion, and Face ID / Touch ID iCloud Keychain sync runs against real OS/API endpoints.
+/// Real Unified Apple Ecosystem Account Sign-In + Google API Key Identity Toolkit Exchange
+/// + Native Apple Passwords / iCloud Keychain Passkey Manager across iPhone, iPad, AND Mac.
+/// ZERO SIMULATION: runs real ASAuthorizationPlatformPublicKeyCredentialProvider,
+/// ASAuthorizationAppleIDProvider, LocalAuthentication, iCloud Keychain sync, and Google Identity Toolkit HTTPS calls
+/// natively on iPhone (iOS 16+), iPad (iPadOS 16+), and Mac (macOS 13+ Apple Silicon & Intel).
 final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
 
     struct GoogleConfig {
@@ -21,6 +22,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
         let projectId: String
         let authDomain: String
         let relyingPartyId: String
+        let unifiedBundleId: String
 
         static func loadFromBundle() -> GoogleConfig {
             if let url = Bundle.main.url(forResource: "GoogleService-Info", withExtension: "plist"),
@@ -30,7 +32,8 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
                     googleServicesApiKey: (dict["GOOGLE_SERVICES_API_KEY"] as? String) ?? "AIzaSyCmuuH53lWl7dLfp38Ac8sQ8Zc-NPxWylE",
                     projectId: (dict["PROJECT_ID"] as? String) ?? "aegis-10f22",
                     authDomain: (dict["AUTH_DOMAIN"] as? String) ?? "aegis-10f22.firebaseapp.com",
-                    relyingPartyId: (dict["RELYING_PARTY_ID"] as? String) ?? "aegis-10f22.web.app"
+                    relyingPartyId: (dict["RELYING_PARTY_ID"] as? String) ?? "aegis-10f22.web.app",
+                    unifiedBundleId: (dict["BUNDLE_ID"] as? String) ?? "com.aegis.wallet.apple"
                 )
             }
             return GoogleConfig(
@@ -38,13 +41,55 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
                 googleServicesApiKey: "AIzaSyCmuuH53lWl7dLfp38Ac8sQ8Zc-NPxWylE",
                 projectId: "aegis-10f22",
                 authDomain: "aegis-10f22.firebaseapp.com",
-                relyingPartyId: "aegis-10f22.web.app"
+                relyingPartyId: "aegis-10f22.web.app",
+                unifiedBundleId: "com.aegis.wallet.apple"
             )
         }
     }
 
+    /// Detects the exact live Apple device running the app (iPhone, iPad, or Mac).
+    static var currentAppleDeviceLabel: String {
+        #if os(macOS)
+        #if arch(arm64)
+        return "Mac (Apple Silicon arm64 • macOS \(ProcessInfo.processInfo.operatingSystemVersionString))"
+        #else
+        return "Mac (Intel x86_64 • macOS \(ProcessInfo.processInfo.operatingSystemVersionString))"
+        #endif
+        #elseif canImport(UIKit)
+        switch UIDevice.current.userInterfaceIdiom {
+        case .pad:
+            return "iPad (iPadOS \(UIDevice.current.systemVersion))"
+        case .phone:
+            return "iPhone (iOS \(UIDevice.current.systemVersion))"
+        case .mac:
+            return "Mac (macOS \(UIDevice.current.systemVersion))"
+        default:
+            return "Apple Device (\(UIDevice.current.systemName) \(UIDevice.current.systemVersion))"
+        }
+        #else
+        return "Apple Device"
+        #endif
+    }
+
+    static var currentAppleDeviceShort: String {
+        #if os(macOS)
+        return "Mac"
+        #elseif canImport(UIKit)
+        switch UIDevice.current.userInterfaceIdiom {
+        case .pad: return "iPad"
+        case .phone: return "iPhone"
+        case .mac: return "Mac"
+        default: return "Apple Device"
+        }
+        #else
+        return "Apple Device"
+        #endif
+    }
+
     // Bundled Google / Firebase project config
     let config: GoogleConfig
+    let currentDeviceLabel: String = AegisAppleAccountPasskeyManager.currentAppleDeviceLabel
+    let currentDeviceShort: String = AegisAppleAccountPasskeyManager.currentAppleDeviceShort
 
     // Editable user preferences persisted in UserDefaults
     @Published var googleApiKeyOverride: String = ""
@@ -62,11 +107,12 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
     @Published var googleVerifiedWithApiKey: Bool = false
     @Published var googleApiStatus: String = "Ready to verify Sign in with Apple via Google API Key (aegis-10f22)."
 
-    // Real Apple Passwords / iCloud Keychain Passkey state (iPhone, iPad, macOS)
+    // Real Apple Passwords / iCloud Keychain Passkey state (Shared across iPhone, iPad & Mac)
     @Published var passkeyCredentialId: String = ""
     @Published var passkeyOwnerName: String = ""
+    @Published var passkeyCreatedOnDevice: String = ""
     @Published var passkeyAttestationInfo: String = ""
-    @Published var passkeyStatus: String = "No Apple Passkey created yet on this session."
+    @Published var passkeyStatus: String = "Ready to create or sign in with an Apple Passkey on iPhone, iPad, or Mac."
     @Published var hasReturningApplePasskey: Bool = false
     @Published var isUnlocked: Bool = false
     @Published var isBusy: Bool = false
@@ -88,6 +134,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
         static let relyingPartyId = "aegis_apple_relying_party_id"
         static let passkeyCredentialId = "aegis_apple_passkey_cred_id"
         static let passkeyOwnerName = "aegis_apple_passkey_owner_name"
+        static let passkeyCreatedOnDevice = "aegis_apple_passkey_created_device"
     }
 
     override init() {
@@ -104,9 +151,24 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
         self.googleApiKeyOverride = ud.string(forKey: StorageKeys.googleApiKeyOverride) ?? ""
         self.passkeyCredentialId = ud.string(forKey: StorageKeys.passkeyCredentialId) ?? ""
         self.passkeyOwnerName = ud.string(forKey: StorageKeys.passkeyOwnerName) ?? ""
+        self.passkeyCreatedOnDevice = ud.string(forKey: StorageKeys.passkeyCreatedOnDevice) ?? ""
         self.personPasskeyName = self.passkeyOwnerName.isEmpty ? self.appleDisplayName : self.passkeyOwnerName
 
-        // Detect returning iCloud Keychain / Apple Passkey profile
+        // Restore iCloud Keychain synced Passkey metadata across iPhone, iPad, and Mac
+        if let syncedMeta = loadSyncedPasskeyMetadataFromCloudKeychain() {
+            if self.passkeyCredentialId.isEmpty, let cid = syncedMeta["credentialId"] {
+                self.passkeyCredentialId = cid
+            }
+            if self.passkeyOwnerName.isEmpty, let owner = syncedMeta["ownerName"] {
+                self.passkeyOwnerName = owner
+                if self.personPasskeyName.isEmpty { self.personPasskeyName = owner }
+            }
+            if self.passkeyCreatedOnDevice.isEmpty, let dev = syncedMeta["createdOnDevice"] {
+                self.passkeyCreatedOnDevice = dev
+            }
+            self.hasReturningApplePasskey = true
+        }
+
         if !self.passkeyCredentialId.isEmpty || !self.appleUserId.isEmpty || AegisCryptoEngine.hasAnyAppleCloudKeychainWallet() {
             self.hasReturningApplePasskey = true
         }
@@ -121,6 +183,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
         return trimmed.isEmpty ? config.firebaseApiKey : trimmed
     }
 
+    /// Unified account key shared across iPhone, iPad, and Mac under the same Apple Account / Passkey.
     var activeAccountKey: String {
         if !googleFirebaseUid.isEmpty { return "apple_google_\(googleFirebaseUid)" }
         if !passkeyCredentialId.isEmpty { return "apple_pk_\(passkeyCredentialId.prefix(24))" }
@@ -138,37 +201,38 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
         }
     }
 
-    // MARK: - 1. Verify Live Apple Account Credential State
+    // MARK: - 1. Verify Live Apple Account Credential State (iPhone, iPad, Mac)
     func verifyExistingAppleCredentialState() {
         guard !appleUserId.isEmpty else {
             DispatchQueue.main.async {
-                self.appleCredentialStateText = "No Apple Account signed in yet."
+                self.appleCredentialStateText = "No Apple Account signed in yet on this \(self.currentDeviceShort)."
             }
             return
         }
         ASAuthorizationAppleIDProvider().getCredentialState(forUserID: appleUserId) { [weak self] state, error in
             DispatchQueue.main.async {
+                guard let self = self else { return }
                 if let error = error {
-                    self?.appleCredentialStateText = "Apple state check error: \(error.localizedDescription)"
+                    self.appleCredentialStateText = "Apple state check error: \(error.localizedDescription)"
                     return
                 }
                 switch state {
                 case .authorized:
-                    self?.appleCredentialStateText = "✅ Apple Account Authorized (Active across Apple Ecosystem)"
+                    self.appleCredentialStateText = "✅ Apple Account Authorized on \(self.currentDeviceShort) (Synced across iPhone, iPad & Mac)"
                 case .revoked:
-                    self?.appleCredentialStateText = "⚠️ Apple Account Revoked — please sign in again."
+                    self.appleCredentialStateText = "⚠️ Apple Account Revoked — please sign in again."
                 case .notFound:
-                    self?.appleCredentialStateText = "Apple Account credential not found on this device."
+                    self.appleCredentialStateText = "Apple Account credential not found on this \(self.currentDeviceShort)."
                 case .transferred:
-                    self?.appleCredentialStateText = "Apple Account transferred."
+                    self.appleCredentialStateText = "Apple Account transferred."
                 @unknown default:
-                    self?.appleCredentialStateText = "Unknown Apple credential state."
+                    self.appleCredentialStateText = "Unknown Apple credential state."
                 }
             }
         }
     }
 
-    // MARK: - 2. Real Native Sign in with Apple + Google API Key Exchange
+    // MARK: - 2. Real Native Sign in with Apple + Google API Key Exchange (iPhone, iPad, Mac)
     func signInWithAppleAccount() {
         let nonce = randomHex(byteCount: 32)
         activeRawNonce = nonce
@@ -181,7 +245,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
 
         DispatchQueue.main.async {
             self.isBusy = true
-            self.googleApiStatus = "Opening native Apple Account Sign-In..."
+            self.googleApiStatus = "Opening native Apple Account Sign-In on \(self.currentDeviceShort)..."
         }
 
         let controller = ASAuthorizationController(authorizationRequests: [request])
@@ -191,12 +255,12 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
         controller.performRequests()
     }
 
-    // MARK: - 3. Real Native Apple Ecosystem Passkey Creation (Apple Passwords / iCloud Keychain)
+    // MARK: - 3. Real Native Apple Ecosystem Passkey Creation on iPhone, iPad, AND Mac
     func createAppleAccountPasskey(name: String) {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty else {
             DispatchQueue.main.async {
-                self.passkeyStatus = "❌ Enter your name first so Apple Passwords labels your Passkey."
+                self.passkeyStatus = "❌ Enter your name first so Apple Passwords labels your Passkey across iPhone, iPad & Mac."
             }
             return
         }
@@ -204,7 +268,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
         pendingPasskeyDisplayName = cleanName
 
         let challenge = randomBytes(count: 32)
-        let userIdSeed = "aegis-apple-passkey:\(cleanName):\(UUID().uuidString)"
+        let userIdSeed = "aegis-apple-ecosystem-passkey:\(cleanName):\(UUID().uuidString)"
         let userIdData = Data(SHA256.hash(data: Data(userIdSeed.utf8)))
 
         let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: relyingPartyId)
@@ -218,7 +282,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
 
         DispatchQueue.main.async {
             self.isBusy = true
-            self.passkeyStatus = "Opening Apple Passwords / iCloud Keychain Passkey creator for '\(cleanName)' on \(self.relyingPartyId)..."
+            self.passkeyStatus = "Creating Passkey '\(cleanName)' in Apple Passwords / iCloud Keychain on \(self.currentDeviceShort) for \(self.relyingPartyId) (syncs to iPhone, iPad & Mac)..."
         }
 
         let controller = ASAuthorizationController(authorizationRequests: [regRequest])
@@ -228,19 +292,19 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
         controller.performRequests()
     }
 
-    // MARK: - 4. Real Native Apple Ecosystem Passkey Sign-In (iPhone, iPad, macOS Passwords)
+    // MARK: - 4. Real Native Apple Ecosystem Passkey Sign-In (iPhone ↔ iPad ↔ Mac Passwords + Cross-Device)
     func signInWithAppleAccountPasskey(preferImmediatelyAvailable: Bool = false) {
         saveApiAndDomainSettings()
         let challenge = randomBytes(count: 32)
-        let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: relyingPartyId)
-        let assertRequest = provider.createCredentialAssertionRequest(challenge: challenge)
+        let platformProvider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: relyingPartyId)
+        let assertRequest = platformProvider.createCredentialAssertionRequest(challenge: challenge)
         assertRequest.userVerificationPreference = .preferred
 
         DispatchQueue.main.async {
             self.isBusy = true
             self.passkeyStatus = preferImmediatelyAvailable
-                ? "Checking Apple Passwords / iCloud Keychain for existing Passkey..."
-                : "Opening native Apple Passkey Manager (Face ID / Touch ID)..."
+                ? "Checking Apple Passwords / iCloud Keychain on \(self.currentDeviceShort) for existing Passkey..."
+                : "Opening native Apple Passkey Manager on \(self.currentDeviceShort) (iPhone • iPad • Mac)..."
         }
 
         let controller = ASAuthorizationController(authorizationRequests: [assertRequest])
@@ -254,40 +318,69 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
         }
     }
 
-    // MARK: - 5. Real Face ID / Touch ID Unlock of iCloud Keychain Synced Wallet
+    // MARK: - 5. Real Combined Sign-In (Apple Passkey OR Sign in with Apple on iPhone, iPad & Mac)
+    func signInWithAppleEcosystemUnified() {
+        saveApiAndDomainSettings()
+        let challenge = randomBytes(count: 32)
+        let nonce = randomHex(byteCount: 32)
+        activeRawNonce = nonce
+        let hashedNonce = sha256Hex(nonce)
+
+        let passkeyProvider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: relyingPartyId)
+        let passkeyRequest = passkeyProvider.createCredentialAssertionRequest(challenge: challenge)
+        passkeyRequest.userVerificationPreference = .preferred
+
+        let appleProvider = ASAuthorizationAppleIDProvider()
+        let appleRequest = appleProvider.createRequest()
+        appleRequest.requestedScopes = [.fullName, .email]
+        appleRequest.nonce = hashedNonce
+
+        DispatchQueue.main.async {
+            self.isBusy = true
+            self.passkeyStatus = "Opening unified Apple Passkey & Apple Account sheet on \(self.currentDeviceShort)..."
+        }
+
+        let controller = ASAuthorizationController(authorizationRequests: [passkeyRequest, appleRequest])
+        controller.delegate = self
+        controller.presentationContextProvider = self
+        activeController = controller
+        controller.performRequests()
+    }
+
+    // MARK: - 6. Real Face ID / Touch ID Unlock of iCloud Keychain Synced Wallet (iPhone, iPad, Mac)
     func unlockWithAppleBiometricsAndCloudKeychain() {
         let context = LAContext()
         var authError: NSError?
         let policy: LAPolicy = .deviceOwnerAuthentication
         guard context.canEvaluatePolicy(policy, error: &authError) else {
             DispatchQueue.main.async {
-                self.passkeyStatus = "Biometric/device passcode unavailable: \(authError?.localizedDescription ?? "Not configured")"
+                self.passkeyStatus = "Biometric/device passcode unavailable on \(self.currentDeviceShort): \(authError?.localizedDescription ?? "Not configured")"
             }
             return
         }
 
         DispatchQueue.main.async {
             self.isBusy = true
-            self.passkeyStatus = "Authenticating with Apple Face ID / Touch ID..."
+            self.passkeyStatus = "Authenticating with Apple Face ID / Touch ID on \(self.currentDeviceShort)..."
         }
 
-        context.evaluatePolicy(policy, localizedReason: "Unlock your Aegis Crypto Wallet synced with your Apple Account iCloud Keychain") { [weak self] success, error in
+        context.evaluatePolicy(policy, localizedReason: "Unlock your Aegis Crypto Wallet synced with your Apple Account iCloud Keychain across iPhone, iPad & Mac") { [weak self] success, error in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isBusy = false
                 if success {
                     self.isUnlocked = true
                     self.hasReturningApplePasskey = true
-                    self.passkeyStatus = "✅ Unlocked via Apple Face ID / Touch ID & iCloud Keychain Sync."
+                    self.passkeyStatus = "✅ Unlocked on \(self.currentDeviceShort) via Face ID / Touch ID & iCloud Keychain Sync."
                     self.onIdentityUnlocked?(self.activeAccountKey, self.personPasskeyName.isEmpty ? self.appleDisplayName : self.personPasskeyName)
                 } else {
-                    self.passkeyStatus = "Apple biometric unlock canceled/failed: \(error?.localizedDescription ?? "Unknown error")"
+                    self.passkeyStatus = "Apple biometric unlock canceled/failed on \(self.currentDeviceShort): \(error?.localizedDescription ?? "Unknown error")"
                 }
             }
         }
     }
 
-    // MARK: - 6. Real Live Google API Key Check (Identity Toolkit)
+    // MARK: - 7. Real Live Google API Key Check (Identity Toolkit)
     func testGoogleApiKeyConnection() {
         saveApiAndDomainSettings()
         let key = activeGoogleApiKey
@@ -300,7 +393,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
 
         DispatchQueue.main.async {
             self.isBusy = true
-            self.googleApiStatus = "Testing live Google Identity Toolkit API key (\(self.config.projectId))..."
+            self.googleApiStatus = "Testing live Google Identity Toolkit API key (\(self.config.projectId)) from \(self.currentDeviceShort)..."
         }
 
         var req = URLRequest(url: url)
@@ -324,7 +417,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
                 let json = (try? JSONSerialization.jsonObject(with: data ?? Data())) as? [String: Any]
                 if (200...299).contains(httpCode) {
                     let kind = (json?["kind"] as? String) ?? "identitytoolkit"
-                    self.googleApiStatus = "✅ Live Google API Key Verified (HTTP \(httpCode) • Project \(self.config.projectId) • \(kind))."
+                    self.googleApiStatus = "✅ Live Google API Key Verified on \(self.currentDeviceShort) (HTTP \(httpCode) • Project \(self.config.projectId) • \(kind))."
                 } else {
                     let errObj = json?["error"] as? [String: Any]
                     let msg = (errObj?["message"] as? String) ?? String(data: data ?? Data(), encoding: .utf8) ?? "Unknown error"
@@ -347,7 +440,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
             self.appleEmail = ""
             self.googleFirebaseUid = ""
             self.googleVerifiedWithApiKey = false
-            self.appleCredentialStateText = "Signed out."
+            self.appleCredentialStateText = "Signed out on \(self.currentDeviceShort)."
             self.googleApiStatus = "Signed out of Apple Account + Google Identity Toolkit."
             self.isUnlocked = false
         }
@@ -392,7 +485,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
                 guard let self = self else { return }
                 self.isBusy = false
                 if let error = error {
-                    self.googleApiStatus = "⚠️ Apple Account signed in, Google API network error: \(error.localizedDescription)"
+                    self.googleApiStatus = "⚠️ Apple Account signed in on \(self.currentDeviceShort), Google API network error: \(error.localizedDescription)"
                     self.isUnlocked = true
                     self.onIdentityUnlocked?(self.activeAccountKey, fullName)
                     return
@@ -407,7 +500,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
                         self.appleEmail = gEmail
                         UserDefaults.standard.set(gEmail, forKey: StorageKeys.appleEmail)
                     }
-                    self.googleApiStatus = "✅ Verified Apple Account with Google API Key! Firebase UID: \(uid)"
+                    self.googleApiStatus = "✅ Verified Apple Account with Google API Key on \(self.currentDeviceShort)! Firebase UID: \(uid)"
                 } else {
                     let errObj = json?["error"] as? [String: Any]
                     let msg = (errObj?["message"] as? String) ?? String(data: data ?? Data(), encoding: .utf8) ?? "Unknown response"
@@ -425,7 +518,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
     func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
         activeController = nil
 
-        // Case 1: Native Sign in with Apple
+        // Case 1: Native Sign in with Apple (iPhone, iPad, Mac)
         if let appleCred = authorization.credential as? ASAuthorizationAppleIDCredential {
             let userId = appleCred.user
             let fullName = [appleCred.fullName?.givenName, appleCred.fullName?.familyName]
@@ -446,7 +539,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
                     self.appleEmail = email
                     UserDefaults.standard.set(email, forKey: StorageKeys.appleEmail)
                 }
-                self.appleCredentialStateText = "✅ Apple Account Signed In"
+                self.appleCredentialStateText = "✅ Apple Account Signed In on \(self.currentDeviceShort)"
             }
 
             if let tokenData = appleCred.identityToken,
@@ -462,7 +555,7 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
             } else {
                 DispatchQueue.main.async {
                     self.isBusy = false
-                    self.googleApiStatus = "⚠️ Apple Account signed in, but Apple did not return an identityToken JWT."
+                    self.googleApiStatus = "⚠️ Apple Account signed in on \(self.currentDeviceShort), but Apple did not return an identityToken JWT."
                     self.isUnlocked = true
                     self.onIdentityUnlocked?(self.activeAccountKey, fullName)
                 }
@@ -470,33 +563,38 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
             return
         }
 
-        // Case 2: Real Native Apple Passkey Registration (Created in Apple Passwords / iCloud Keychain)
+        // Case 2: Real Native Apple Passkey Registration (Created on iPhone, iPad, OR Mac -> Synced to Apple Passwords / iCloud Keychain)
         if let regCred = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialRegistration {
             let credIdB64 = base64UrlEncode(regCred.credentialID)
             let attestData: Data? = regCred.rawAttestationObject
             let clientDataBytes = regCred.rawClientDataJSON.count
             let owner = pendingPasskeyDisplayName.isEmpty ? (appleDisplayName.isEmpty ? "Aegis Apple User" : appleDisplayName) : pendingPasskeyDisplayName
+            let createdDevice = currentDeviceLabel
+
+            saveSyncedPasskeyMetadataToCloudKeychain(credentialId: credIdB64, ownerName: owner, createdOnDevice: createdDevice)
 
             DispatchQueue.main.async {
                 self.isBusy = false
                 self.passkeyCredentialId = credIdB64
                 self.passkeyOwnerName = owner
                 self.personPasskeyName = owner
+                self.passkeyCreatedOnDevice = createdDevice
                 self.hasReturningApplePasskey = true
                 self.isUnlocked = true
-                self.passkeyAttestationInfo = "Credential ID: \(credIdB64.prefix(20))… • Attestation: \(attestData?.count ?? 0) B • ClientData: \(clientDataBytes) B"
-                self.passkeyStatus = "✅ Apple Passkey '\(owner)' saved in Apple Passwords & iCloud Keychain (synced across Mac, iPhone & iPad)!"
+                self.passkeyAttestationInfo = "Created on \(self.currentDeviceShort) • Credential ID: \(credIdB64.prefix(18))… • Attestation: \(attestData?.count ?? 0) B • ClientData: \(clientDataBytes) B"
+                self.passkeyStatus = "✅ Apple Passkey '\(owner)' created on \(self.currentDeviceShort) and synced in Apple Passwords / iCloud Keychain across iPhone, iPad & Mac!"
 
                 let ud = UserDefaults.standard
                 ud.set(credIdB64, forKey: StorageKeys.passkeyCredentialId)
                 ud.set(owner, forKey: StorageKeys.passkeyOwnerName)
+                ud.set(createdDevice, forKey: StorageKeys.passkeyCreatedOnDevice)
 
                 self.onIdentityUnlocked?(self.activeAccountKey, owner)
             }
             return
         }
 
-        // Case 3: Real Native Apple Passkey Assertion (Signed In via Apple Passwords / iCloud Keychain)
+        // Case 3: Real Native Apple Passkey Assertion (Signed In on iPhone, iPad, OR Mac via Apple Passwords)
         if let assertCred = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion {
             let credIdB64 = base64UrlEncode(assertCred.credentialID)
             let sigData: Data? = assertCred.signature
@@ -507,8 +605,8 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
                 self.passkeyCredentialId = credIdB64
                 self.hasReturningApplePasskey = true
                 self.isUnlocked = true
-                self.passkeyAttestationInfo = "Credential ID: \(credIdB64.prefix(20))… • Signature: \(sigData?.count ?? 0) B • AuthData: \(authData?.count ?? 0) B"
-                self.passkeyStatus = "✅ Signed in directly with Apple Account Passkey (Apple Passwords / iCloud Keychain — no Google re-login needed)!"
+                self.passkeyAttestationInfo = "Verified on \(self.currentDeviceShort) • Credential ID: \(credIdB64.prefix(18))… • Signature: \(sigData?.count ?? 0) B • AuthData: \(authData?.count ?? 0) B"
+                self.passkeyStatus = "✅ Signed in on \(self.currentDeviceShort) with Apple Account Passkey (synced across iPhone, iPad & Mac — no Google login needed)!"
 
                 UserDefaults.standard.set(credIdB64, forKey: StorageKeys.passkeyCredentialId)
                 self.onIdentityUnlocked?(self.activeAccountKey, self.passkeyOwnerName)
@@ -530,23 +628,23 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
             if let authErr = error as? ASAuthorizationError {
                 switch authErr.code {
                 case .canceled:
-                    self.passkeyStatus = "Apple Sign-In / Passkey sheet canceled by user."
+                    self.passkeyStatus = "Apple Sign-In / Passkey sheet canceled on \(self.currentDeviceShort)."
                     self.googleApiStatus = "Canceled by user."
                 case .notInteractive:
-                    self.passkeyStatus = "No immediately available Apple Passkey found — tap Create Apple Passkey below."
+                    self.passkeyStatus = "No immediately available Apple Passkey found on \(self.currentDeviceShort) — tap Create Apple Passkey below."
                 default:
-                    let detail = "Apple OS Error \(nsErr.code) (\(nsErr.domain)): \(nsErr.localizedDescription)"
-                    self.passkeyStatus = "⚠️ \(detail). Note: Apple WebAuthn Passkeys require signing with an Apple Developer profile containing Associated Domains (webcredentials:\(self.relyingPartyId)) + live AASA JSON on https://\(self.relyingPartyId)/.well-known/apple-app-site-association."
+                    let detail = "Apple OS Error \(nsErr.code) (\(nsErr.domain)) on \(self.currentDeviceShort): \(nsErr.localizedDescription)"
+                    self.passkeyStatus = "⚠️ \(detail). Apple WebAuthn Passkeys require signing with an Apple Developer profile containing Associated Domains (webcredentials:\(self.relyingPartyId)) + live AASA JSON on https://\(self.relyingPartyId)/.well-known/apple-app-site-association."
                     self.googleApiStatus = "⚠️ \(detail)"
                 }
             } else {
-                self.passkeyStatus = "⚠️ Apple Authorization failed: \(error.localizedDescription)"
-                self.googleApiStatus = "⚠️ Apple Authorization failed: \(error.localizedDescription)"
+                self.passkeyStatus = "⚠️ Apple Authorization failed on \(self.currentDeviceShort): \(error.localizedDescription)"
+                self.googleApiStatus = "⚠️ Apple Authorization failed on \(self.currentDeviceShort): \(error.localizedDescription)"
             }
         }
     }
 
-    // MARK: - ASAuthorizationControllerPresentationContextProviding
+    // MARK: - ASAuthorizationControllerPresentationContextProviding (iPhone, iPad & Mac)
     func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
         #if canImport(UIKit)
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -565,6 +663,52 @@ final class AegisAppleAccountPasskeyManager: NSObject, ObservableObject, ASAutho
         }
         return NSWindow()
         #endif
+    }
+
+    // MARK: - Sync Passkey Metadata across iPhone, iPad & Mac via Apple iCloud Keychain
+    private func saveSyncedPasskeyMetadataToCloudKeychain(credentialId: String, ownerName: String, createdOnDevice: String) {
+        let meta: [String: String] = [
+            "credentialId": credentialId,
+            "ownerName": ownerName,
+            "createdOnDevice": createdOnDevice,
+            "relyingPartyId": relyingPartyId
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: meta) else { return }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.aegis.wallet.passkey.metadata",
+            kSecAttrAccount as String: "aegis_apple_ecosystem_passkey_profile",
+            kSecAttrSynchronizable as String: kCFBooleanTrue as Any
+        ]
+        SecItemDelete(query as CFDictionary)
+        var attrs = query
+        attrs[kSecValueData as String] = data
+        if SecItemAdd(attrs as CFDictionary, nil) != errSecSuccess {
+            var localAttrs = attrs
+            localAttrs.removeValue(forKey: kSecAttrSynchronizable as String)
+            SecItemDelete(localAttrs as CFDictionary)
+            _ = SecItemAdd(localAttrs as CFDictionary, nil)
+        }
+    }
+
+    private func loadSyncedPasskeyMetadataFromCloudKeychain() -> [String: String]? {
+        for sync in [kCFBooleanTrue as Any, kCFBooleanFalse as Any] {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "com.aegis.wallet.passkey.metadata",
+                kSecAttrAccount as String: "aegis_apple_ecosystem_passkey_profile",
+                kSecAttrSynchronizable as String: sync,
+                kSecReturnData as String: true,
+                kSecMatchLimit as String: kSecMatchLimitOne
+            ]
+            var out: AnyObject?
+            if SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
+               let data = out as? Data,
+               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String] {
+                return dict
+            }
+        }
+        return nil
     }
 
     // MARK: - Crypto Helpers

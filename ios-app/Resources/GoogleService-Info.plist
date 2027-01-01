@@ -11,7 +11,9 @@
   <key>PLIST_VERSION</key>
   <string>1</string>
   <key>BUNDLE_ID</key>
-  <string>com.aegis.hotwallet.ios</string>
+  <string>com.aegis.wallet.apple</string>
+  <key>APPLE_ECOSYSTEM_PLATFORMS</key>
+  <string>iPhone (iOS 16+), iPad (iPadOS 16+), Mac (macOS 13+ Apple Silicon &amp; Intel)</string>
   <key>PROJECT_ID</key>
   <string>aegis-10f22</string>
   <key>STORAGE_BUCKET</key>

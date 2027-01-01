@@ -74,7 +74,7 @@ jobs:
                 path: AegisWallet.entitlements
               settings:
                 base:
-                  PRODUCT_BUNDLE_IDENTIFIER: com.aegis.hotwallet.ios
+                  PRODUCT_BUNDLE_IDENTIFIER: com.aegis.wallet.apple
                   TARGETED_DEVICE_FAMILY: "1,2"
                   ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
                   DEVELOPMENT_TEAM: "${APPLE_TEAM_ID}"

@@ -10,7 +10,7 @@ workflows:
     environment:
       ios_signing:
         distribution_type: ad_hoc
-        bundle_identifier: com.aegis.hotwallet.ios
+        bundle_identifier: com.aegis.wallet.apple
       xcode: latest
     scripts:
       - name: Install XcodeGen & Generate Universal iPhone/iPad Project
@@ -38,7 +38,7 @@ workflows:
                 path: AegisWallet.entitlements
               settings:
                 base:
-                  PRODUCT_BUNDLE_IDENTIFIER: com.aegis.hotwallet.ios
+                  PRODUCT_BUNDLE_IDENTIFIER: com.aegis.wallet.apple
                   TARGETED_DEVICE_FAMILY: "1,2"
                   ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
           YAML
