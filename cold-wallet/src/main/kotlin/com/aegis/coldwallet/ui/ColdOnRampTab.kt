@@ -53,6 +53,7 @@ import com.aegis.wallet.ui.components.Formatters
 import com.aegis.wallet.ui.components.SectionCard
 import com.aegis.wallet.ui.components.StatusPill
 import com.aegis.wallet.ui.theme.AegisColors
+import kotlinx.coroutines.launch
 
 val COLD_PAYMEGATE_20_METHODS: List<Pair<String, String>> = listOf(
     "crypto" to "Crypto (BTC / SOL)",
@@ -545,6 +546,49 @@ fun ColdOnRampTab(
                 ) {
                     Text("MoonPay Sell", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
                 }
+            }
+            val coldCmScope = androidx.compose.runtime.rememberCoroutineScope()
+            var isCreatingColdCrossmint by remember { mutableStateOf(false) }
+            Button(
+                onClick = {
+                    localError = null
+                    val sk = com.aegis.coldwallet.BuildConfig.DEFAULT_CROSSMINT_SERVER_KEY
+                    val ck = com.aegis.coldwallet.BuildConfig.DEFAULT_CROSSMINT_CLIENT_KEY
+                    if (sk.isBlank() || ck.isBlank()) {
+                        localError = "Crossmint keys are only embedded in the PrivateLive APK (zero secrets in public build)."
+                        return@Button
+                    }
+                    isCreatingColdCrossmint = true
+                    coldCmScope.launch {
+                        val res = com.aegis.wallet.ui.payments.CrossmintGoogleApplePayPlugin.createOnrampOrder(
+                            serverApiKey = sk,
+                            clientApiKey = ck,
+                            walletAddress = pairing.solanaAddress,
+                            receiptEmail = email.ifBlank { "buyer@aegiswallet.app" },
+                            amountUsd = amountText.ifBlank { "10" }
+                        )
+                        isCreatingColdCrossmint = false
+                        res.onSuccess { order ->
+                            onOpenPayBoxPlugin(
+                                "Crossmint Google Pay & Apple Pay",
+                                "Live Crossmint Embedded Checkout (USDC)",
+                                order.checkoutUrl,
+                                "CROSSMINT"
+                            )
+                        }.onFailure { err ->
+                            localError = err.message ?: "Crossmint order creation failed."
+                        }
+                    }
+                },
+                enabled = !isCreatingColdCrossmint,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669), contentColor = Color.White)
+            ) {
+                Text(
+                    text = if (isCreatingColdCrossmint) "Creating Crossmint Order..." else "Crossmint Google Pay & Apple Pay (USDC)",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
     }
