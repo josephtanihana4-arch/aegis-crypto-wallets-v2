@@ -56,21 +56,21 @@ jobs:
           path: ios-app/AegisWallet-iOS.ipa
 
   macos-approval:
-    name: "🍎 macOS Native (.app) Approval + Native Apple Sign-In"
+    name: "🍎 macOS Native (.app / .dmg / .pkg) Approval + Native Apple Sign-In"
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Generate & Build Native macOS SwiftUI App (Sign in with Apple)
+      - name: Generate & Build Native macOS SwiftUI .app (Sign in with Apple)
         working-directory: ios-app
         run: |
           cat <<'YAML' > project-macos.yml
-          name: AegisWalletMac
+          name: AegisWallet
           options:
             bundleIdPrefix: com.aegis
           targets:
-            AegisWalletMac:
+            AegisWallet:
               type: application
               platform: macOS
               deploymentTarget: "13.0"
@@ -84,21 +84,27 @@ jobs:
                   CODE_SIGNING_REQUIRED: NO
           YAML
           xcodegen generate --spec project-macos.yml
-          xcodebuild -project AegisWalletMac.xcodeproj -scheme AegisWalletMac -configuration Release -sdk macosx CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
-          mkdir -p macos-out
-          cp -r ~/Library/Developer/Xcode/DerivedData/AegisWalletMac-*/Build/Products/Release/AegisWalletMac.app macos-out/
-          (cd macos-out && zip -r ../AegisWallet-macOS-App.zip AegisWalletMac.app)
-      - name: Verify macOS Native App & Sign in with Apple Framework Link
+          xcodebuild -project AegisWallet.xcodeproj -scheme AegisWallet -configuration Release -sdk macosx CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          mkdir -p macos-out dmg-stage
+          cp -r ~/Library/Developer/Xcode/DerivedData/AegisWallet-*/Build/Products/Release/AegisWallet.app macos-out/
+          cp -r macos-out/AegisWallet.app dmg-stage/
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create -volname "Aegis Wallet" -srcfolder dmg-stage -ov -format UDZO AegisWallet-macOS.dmg
+          pkgbuild --component macos-out/AegisWallet.app --install-location /Applications AegisWallet-macOS.pkg
+      - name: Verify Native macOS .app, .dmg & .pkg + Sign in with Apple Link
         working-directory: ios-app
         run: |
-          unzip -t AegisWallet-macOS-App.zip
-          file macos-out/AegisWalletMac.app/Contents/MacOS/AegisWalletMac | grep -q "Mach-O"
-          otool -L macos-out/AegisWalletMac.app/Contents/MacOS/AegisWalletMac | grep -q "AuthenticationServices"
-          echo "✅ **macOS Native (.app) APPROVAL**: PASSED (Mach-O + native AuthenticationServices Sign in with Apple)" >> "$GITHUB_STEP_SUMMARY"
+          file macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "Mach-O"
+          otool -L macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "AuthenticationServices"
+          hdiutil verify AegisWallet-macOS.dmg
+          xar -tf AegisWallet-macOS.pkg | grep -q "Payload"
+          echo "✅ **macOS Native (.app / .dmg / .pkg) APPROVAL**: PASSED (Zero .zip — native Apple .dmg & .pkg installer + Sign in with Apple)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: AegisWallet-macOS-App-Approved
-          path: ios-app/AegisWallet-macOS-App.zip
+          name: AegisWallet-macOS-Native-Approved
+          path: |
+            ios-app/AegisWallet-macOS.dmg
+            ios-app/AegisWallet-macOS.pkg
 
   windows-approval:
     name: "🪟 Windows Native (.exe) Approval"
