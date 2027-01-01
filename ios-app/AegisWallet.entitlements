@@ -6,5 +6,10 @@
   <array>
     <string>Default</string>
   </array>
+  <key>com.apple.developer.associated-domains</key>
+  <array>
+    <string>webcredentials:aegis-10f22.web.app</string>
+    <string>webcredentials:aegis-10f22.firebaseapp.com</string>
+  </array>
 </dict>
 </plist>

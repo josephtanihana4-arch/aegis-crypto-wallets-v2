@@ -1,0 +1,23 @@
+{
+  "webcredentials": {
+    "apps": [
+      "TEAM_ID_HERE.com.aegis.hotwallet.ios",
+      "TEAM_ID_HERE.com.aegis.hotwallet.macos"
+    ]
+  },
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "TEAM_ID_HERE.com.aegis.hotwallet.ios",
+          "TEAM_ID_HERE.com.aegis.hotwallet.macos"
+        ],
+        "components": [
+          {
+            "/": "/*"
+          }
+        ]
+      }
+    ]
+  }
+}

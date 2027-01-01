@@ -78,9 +78,7 @@ struct SquareQRCodeView: View {
 }
 
 struct AegisWalletRootView: View {
-    @AppStorage("aegis_apple_user_id") private var appleUserId = ""
-    @AppStorage("aegis_apple_user_name") private var appleUserName = ""
-    @AppStorage("aegis_apple_user_email") private var appleUserEmail = ""
+    @StateObject private var appleAuth = AegisAppleAccountPasskeyManager()
     @AppStorage("aegis_wallet_mode") private var walletMode = "HOT WALLET"
 
     @State private var wallet: AegisCryptoEngine.WalletIdentity?
@@ -101,7 +99,7 @@ struct AegisWalletRootView: View {
 
     @State private var rampUrl = "https://paymegate.com"
     @State private var rampCoin = "BTC"
-    @State private var vaultStatus = "Cloud Keychain Passkey active."
+    @State private var vaultStatus = "Apple Account Passkey & iCloud Keychain ready."
 
     private let payMeGate20Methods = [
         "Apple Pay", "Visa", "Mastercard", "Google Pay", "SEPA",
@@ -111,6 +109,113 @@ struct AegisWalletRootView: View {
     ]
 
     var body: some View {
+        Group {
+            if !appleAuth.isUnlocked {
+                appleSignInAndPasskeyGate
+            } else {
+                mainWalletTabs
+            }
+        }
+        .onAppear {
+            appleAuth.onIdentityUnlocked = { accountKey, ownerName in
+                initializeOrRestoreWallet(for: accountKey, ownerName: ownerName)
+                refreshLiveBalances()
+            }
+            appleAuth.verifyExistingAppleCredentialState()
+        }
+    }
+
+    // MARK: - Full-Screen Native Apple Ecosystem Sign-In & Passkey Manager Gate (iPhone • iPad • macOS)
+    private var appleSignInAndPasskeyGate: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(spacing: 8) {
+                        Text("🛡️⚡ Aegis Crypto Wallet")
+                            .font(.title2).bold()
+                        Text("Apple Ecosystem Passkey Manager & Sign in with Apple (iPhone • iPad • macOS)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Text(appleAuth.hasReturningApplePasskey
+                             ? "🔓 Returning Apple User Detected — Unlock directly with your Apple Passkey"
+                             : "🆕 First Time? Create your Apple Account Passkey in Apple Passwords")
+                            .font(.footnote).bold()
+                            .foregroundStyle(appleAuth.hasReturningApplePasskey ? .green : .blue)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+
+                Section(header: Text("1. Apple Account Passkey Manager (iPhone • iPad • Mac)")) {
+                    Button {
+                        appleAuth.signInWithAppleAccountPasskey(preferImmediatelyAvailable: false)
+                    } label: {
+                        Label("🔑 Sign in with Apple Passkey (Passwords)", systemImage: "person.badge.key.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(appleAuth.isBusy)
+
+                    TextField("Your Name for Apple Passkey", text: $appleAuth.personPasskeyName)
+                    Button {
+                        appleAuth.createAppleAccountPasskey(name: appleAuth.personPasskeyName)
+                    } label: {
+                        Label("➕ Create Apple Passkey in Apple Passwords", systemImage: "key.icloud.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(appleAuth.isBusy)
+
+                    Button {
+                        appleAuth.unlockWithAppleBiometricsAndCloudKeychain()
+                    } label: {
+                        Label("🔐 Unlock via Face ID / Touch ID (iCloud Keychain)", systemImage: "faceid")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(appleAuth.isBusy)
+
+                    Text(appleAuth.passkeyStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section(header: Text("2. Sign in with Apple + Google API Key (\(appleAuth.config.projectId))")) {
+                    Button {
+                        appleAuth.signInWithAppleAccount()
+                    } label: {
+                        Label(" Sign in with Apple (Google API Key Verified)", systemImage: "apple.logo")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.black)
+                    .disabled(appleAuth.isBusy)
+
+                    Text("Google API Key: \(String(appleAuth.activeGoogleApiKey.prefix(12)))… (\(appleAuth.config.projectId))")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Text("Apple Passkey Relying Party: \(appleAuth.relyingPartyId)")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
+
+                    Button("🔌 Test Live Google API Key Connection") {
+                        appleAuth.testGoogleApiKeyConnection()
+                    }
+                    .disabled(appleAuth.isBusy)
+
+                    Text(appleAuth.googleApiStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Apple Passkey Sign-In")
+        }
+    }
+
+    // MARK: - Main 5-Tab Wallet (Full APK Feature Parity)
+    private var mainWalletTabs: some View {
         TabView {
             homeTab
                 .tabItem { Label("Home", systemImage: "house.fill") }
@@ -124,7 +229,9 @@ struct AegisWalletRootView: View {
                 .tabItem { Label("Vault", systemImage: "lock.shield.fill") }
         }
         .onAppear {
-            initializeOrRestoreWallet()
+            if wallet == nil {
+                initializeOrRestoreWallet(for: appleAuth.activeAccountKey, ownerName: appleAuth.personPasskeyName)
+            }
             refreshLiveBalances()
         }
     }
@@ -132,7 +239,15 @@ struct AegisWalletRootView: View {
     private var homeTab: some View {
         NavigationStack {
             List {
-                Section(header: Text("Aegis Wallet • \(walletMode) (v1.52.0)")) {
+                Section(header: Text("Aegis Wallet • \(walletMode) (v1.53.0)")) {
+                    if !appleAuth.passkeyOwnerName.isEmpty || !appleAuth.appleDisplayName.isEmpty {
+                        Text("👤 Account: \(appleAuth.passkeyOwnerName.isEmpty ? appleAuth.appleDisplayName : appleAuth.passkeyOwnerName)")
+                            .font(.caption).bold()
+                    }
+                    if appleAuth.googleVerifiedWithApiKey {
+                        Text("✅ Verified Apple Account + Google API Key (\(appleAuth.config.projectId))")
+                            .font(.caption2).foregroundStyle(.green)
+                    }
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Bitcoin (BTC) Mainnet").font(.headline)
@@ -305,44 +420,73 @@ struct AegisWalletRootView: View {
     private var vaultTab: some View {
         NavigationStack {
             Form {
-                Section(header: Text("Apple Ecosystem Native Sign-In & Passkey")) {
-                    if appleUserId.isEmpty {
-                        SignInWithAppleButton(.signIn) { request in
-                            request.requestedScopes = [.fullName, .email]
-                        } onCompletion: { result in
-                            switch result {
-                            case .success(let auth):
-                                if let cred = auth.credential as? ASAuthorizationAppleIDCredential {
-                                    appleUserId = cred.user
-                                    let full = "\(cred.fullName?.givenName ?? "") \(cred.fullName?.familyName ?? "")".trimmingCharacters(in: .whitespaces)
-                                    if !full.isEmpty { appleUserName = full }
-                                    if let email = cred.email, !email.isEmpty { appleUserEmail = email }
-                                    initializeOrRestoreWallet()
-                                    vaultStatus = "Signed in with Apple & synced to iCloud Keychain Passkey."
-                                }
-                            case .failure(let error):
-                                vaultStatus = "Sign in with Apple: \(error.localizedDescription)"
-                            }
+                Section(header: Text("Apple Account Sign-In + Google API Key (\(appleAuth.config.projectId))")) {
+                    if appleAuth.appleUserId.isEmpty {
+                        Button {
+                            appleAuth.signInWithAppleAccount()
+                        } label: {
+                            Label(" Sign in with Apple (Verify via Google API Key)", systemImage: "apple.logo")
                         }
-                        .signInWithAppleButtonStyle(.black)
-                        .frame(height: 46)
+                        .disabled(appleAuth.isBusy)
                     } else {
-                        Text("Apple ID: \(appleUserName.isEmpty ? String(appleUserId.prefix(12)) + "…" : appleUserName)").bold()
-                        if !appleUserEmail.isEmpty { Text(appleUserEmail).font(.caption) }
-                        Button("Sign Out Apple ID", role: .destructive) {
-                            appleUserId = ""
-                            appleUserName = ""
-                            appleUserEmail = ""
-                            vaultStatus = "Signed out."
+                        Text("Apple Account: \(appleAuth.appleDisplayName.isEmpty ? String(appleAuth.appleUserId.prefix(14)) + "…" : appleAuth.appleDisplayName)")
+                            .bold()
+                        if !appleAuth.appleEmail.isEmpty {
+                            Text(appleAuth.appleEmail).font(.caption)
+                        }
+                        if !appleAuth.googleFirebaseUid.isEmpty {
+                            Text("Google / Firebase UID: \(appleAuth.googleFirebaseUid)")
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(.green)
+                        }
+                        Text(appleAuth.appleCredentialStateText).font(.caption2).foregroundStyle(.secondary)
+                        Button("🔄 Re-verify Apple Account + Google API Key") {
+                            appleAuth.signInWithAppleAccount()
+                        }
+                        Button("Sign Out & Lock Wallet", role: .destructive) {
+                            appleAuth.signOutAppleAccount()
                         }
                     }
-                    Button("🔑 Sync Passkey Vault (Survives Reinstall)") {
+
+                    TextField("Google API Key Override (blank = bundled \(appleAuth.config.projectId))", text: $appleAuth.googleApiKeyOverride)
+                        .font(.system(.caption, design: .monospaced))
+                    Button("🔌 Test Live Google API Key") {
+                        appleAuth.testGoogleApiKeyConnection()
+                    }
+                    Text(appleAuth.googleApiStatus).font(.caption)
+                }
+
+                Section(header: Text("Apple Ecosystem Passkey Manager (Mac • iPhone • iPad)")) {
+                    TextField("Your Name for Apple Passkey", text: $appleAuth.personPasskeyName)
+                    TextField("Relying Party Domain (AASA)", text: $appleAuth.relyingPartyId)
+                        .font(.system(.caption, design: .monospaced))
+
+                    Button("➕ Create New Passkey in Apple Passwords") {
+                        appleAuth.createAppleAccountPasskey(name: appleAuth.personPasskeyName)
+                    }
+                    .disabled(appleAuth.isBusy)
+
+                    Button("🔑 Verify / Sign In with Apple Passkey") {
+                        appleAuth.signInWithAppleAccountPasskey(preferImmediatelyAvailable: false)
+                    }
+                    .disabled(appleAuth.isBusy)
+
+                    Button("☁️ Sync Encrypted Wallet to Apple iCloud Keychain") {
                         if let w = wallet {
-                            let ok = AegisCryptoEngine.saveToAppleCloudKeychain(w, account: appleUserId.isEmpty ? "default_aegis_user" : appleUserId)
-                            vaultStatus = ok ? "✅ Saved to Apple Keychain Passkey." : "Keychain save failed."
+                            let ok = AegisCryptoEngine.saveToAppleCloudKeychain(w, account: appleAuth.activeAccountKey)
+                            vaultStatus = ok
+                                ? "✅ Encrypted wallet synced to Apple iCloud Keychain (survives delete & reinstall across Mac, iPhone & iPad)."
+                                : "⚠️ Apple Keychain save failed."
                         }
                     }
-                    Text(vaultStatus).font(.caption)
+
+                    if !appleAuth.passkeyAttestationInfo.isEmpty {
+                        Text(appleAuth.passkeyAttestationInfo)
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(.green)
+                    }
+                    Text(appleAuth.passkeyStatus).font(.caption)
+                    Text(vaultStatus).font(.caption2).foregroundStyle(.secondary)
                 }
 
                 Section(header: Text("Hot Wallet / Cold Vault Mode")) {
@@ -366,16 +510,15 @@ struct AegisWalletRootView: View {
         }
     }
 
-    private func initializeOrRestoreWallet() {
-        let acct = appleUserId.isEmpty ? "default_aegis_user" : appleUserId
-        if let restored = AegisCryptoEngine.loadFromAppleCloudKeychain(account: acct) {
+    private func initializeOrRestoreWallet(for accountKey: String, ownerName: String) {
+        if let restored = AegisCryptoEngine.loadFromAppleCloudKeychain(account: accountKey) {
             wallet = restored
-            vaultStatus = "✅ Restored unique wallet from Apple Keychain Passkey."
+            vaultStatus = "✅ Restored unique wallet for '\(ownerName.isEmpty ? accountKey : ownerName)' from Apple iCloud Keychain."
         } else {
             let fresh = AegisCryptoEngine.createUniqueWallet()
             wallet = fresh
-            _ = AegisCryptoEngine.saveToAppleCloudKeychain(fresh, account: acct)
-            vaultStatus = "✅ Created unique wallet & saved to Apple Keychain Passkey."
+            _ = AegisCryptoEngine.saveToAppleCloudKeychain(fresh, account: accountKey)
+            vaultStatus = "✅ Created unique wallet & synced to Apple iCloud Keychain Passkey."
         }
     }
 

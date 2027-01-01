@@ -130,6 +130,23 @@ enum AegisCryptoEngine {
         return nil
     }
 
+    static func hasAnyAppleCloudKeychainWallet() -> Bool {
+        for sync in [kCFBooleanTrue as Any, kCFBooleanFalse as Any] {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "com.aegis.wallet.passkey.vault",
+                kSecAttrSynchronizable as String: sync,
+                kSecReturnAttributes as String: true,
+                kSecMatchLimit as String: kSecMatchLimitOne
+            ]
+            var out: AnyObject?
+            if SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess {
+                return true
+            }
+        }
+        return false
+    }
+
     static func base58Encode(_ data: Data) -> String {
         var bytes = [UInt8](data)
         var zeros = 0

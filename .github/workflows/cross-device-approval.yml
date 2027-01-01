@@ -29,10 +29,13 @@ jobs:
               sources:
                 - AegisWalletApp.swift
                 - AegisCryptoEngine.swift
+                - AegisAppleAccountPasskeyManager.swift
                 - Assets.xcassets
                 - Resources
               info:
                 path: Info.plist
+              entitlements:
+                path: AegisWallet.entitlements
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.aegis.hotwallet.ios
@@ -46,28 +49,31 @@ jobs:
           mkdir -p Payload
           cp -r ~/Library/Developer/Xcode/DerivedData/AegisWallet-*/Build/Products/Release-iphoneos/AegisWallet.app Payload/
           zip -r AegisWallet-iOS.ipa Payload
-      - name: Verify iOS .ipa Binary & Sign in with Apple Framework Link
+      - name: Verify iOS .ipa Binary, Apple Passkey & Google API Key Config
         working-directory: ios-app
         run: |
           unzip -t AegisWallet-iOS.ipa
           file Payload/AegisWallet.app/AegisWallet | grep -q "arm64"
           otool -L Payload/AegisWallet.app/AegisWallet | grep -q "AuthenticationServices"
+          otool -L Payload/AegisWallet.app/AegisWallet | grep -q "LocalAuthentication"
           otool -L Payload/AegisWallet.app/AegisWallet | grep -q "WebKit"
           test -f Payload/AegisWallet.app/bip39_english.txt
-          echo "✅ **iOS & iPadOS (.ipa) APPROVAL**: PASSED (Full 5-Tab + BIP-39 + CoreImage QR + WebKit Terminals + Native Sign in with Apple)" >> "$GITHUB_STEP_SUMMARY"
+          test -f Payload/AegisWallet.app/GoogleService-Info.plist
+          grep -q "aegis-10f22" Payload/AegisWallet.app/GoogleService-Info.plist
+          echo "✅ **iOS & iPadOS (.ipa) APPROVAL**: PASSED (Apple Account Sign-In + Google API Key aegis-10f22 + Apple Passwords Passkey Manager + BIP-39 + CoreImage QR + WebKit Terminals)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: AegisWallet-iOS-IPA-Approved
           path: ios-app/AegisWallet-iOS.ipa
 
   macos-approval:
-    name: "🍎 macOS Native (.app / .dmg / .pkg) Approval + Native Apple Sign-In"
+    name: "🍎 macOS Native (.app / .dmg / .pkg) Approval + Native Apple Sign-In & Passkey"
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
-      - name: Generate & Build Native macOS SwiftUI .app (Sign in with Apple)
+      - name: Generate & Build Native macOS SwiftUI .app (Apple Sign-In + Google API Key + Passkey Manager)
         working-directory: ios-app
         run: |
           cat <<'YAML' > project-macos.yml
@@ -82,8 +88,11 @@ jobs:
               sources:
                 - AegisWalletApp.swift
                 - AegisCryptoEngine.swift
+                - AegisAppleAccountPasskeyManager.swift
                 - Assets.xcassets
                 - Resources
+              entitlements:
+                path: AegisWallet-macOS.entitlements
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.aegis.hotwallet.macos
@@ -100,15 +109,18 @@ jobs:
           ln -s /Applications dmg-stage/Applications
           hdiutil create -volname "Aegis Wallet" -srcfolder dmg-stage -ov -format UDZO AegisWallet-macOS.dmg
           pkgbuild --component macos-out/AegisWallet.app --install-location /Applications AegisWallet-macOS.pkg
-      - name: Verify Native macOS .app, .dmg & .pkg + Sign in with Apple Link
+      - name: Verify Native macOS .app, .dmg & .pkg + Apple Passkey & Google API Key Config
         working-directory: ios-app
         run: |
           file macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "Mach-O"
           otool -L macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "AuthenticationServices"
+          otool -L macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "LocalAuthentication"
           otool -L macos-out/AegisWallet.app/Contents/MacOS/AegisWallet | grep -q "WebKit"
+          test -f macos-out/AegisWallet.app/Contents/Resources/GoogleService-Info.plist
+          grep -q "aegis-10f22" macos-out/AegisWallet.app/Contents/Resources/GoogleService-Info.plist
           hdiutil verify AegisWallet-macOS.dmg
           xar -tf AegisWallet-macOS.pkg | grep -q "Payload"
-          echo "✅ **macOS Native (.app / .dmg / .pkg) APPROVAL**: PASSED (Full 5-Tab + BIP-39 + CoreImage QR + WebKit Terminals + Native Sign in with Apple)" >> "$GITHUB_STEP_SUMMARY"
+          echo "✅ **macOS Native (.app / .dmg / .pkg) APPROVAL**: PASSED (Apple Account Sign-In + Google API Key aegis-10f22 + Apple Passwords Passkey Manager + BIP-39 + CoreImage QR + WebKit Terminals)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: AegisWallet-macOS-Native-Approved
