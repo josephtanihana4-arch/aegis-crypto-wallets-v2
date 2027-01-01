@@ -240,11 +240,12 @@ public enum AegisTrustWalletKeystore {
         }
         defer { CCCryptorRelease(ref) }
 
-        var out = Data(count: data.count)
+        let outCapacity = data.count
+        var out = Data(count: outCapacity)
         var moved = 0
         let updateStatus = out.withUnsafeMutableBytes { outPtr in
             data.withUnsafeBytes { inPtr in
-                CCCryptorUpdate(ref, inPtr.baseAddress, data.count, outPtr.baseAddress, out.count, &moved)
+                CCCryptorUpdate(ref, inPtr.baseAddress, data.count, outPtr.baseAddress, outCapacity, &moved)
             }
         }
         guard updateStatus == kCCSuccess else {
