@@ -1,0 +1,23 @@
+name: Full 1,500-Test Suite (Across-Device • On-Ramp • Off-Ramp • Receive • Send)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  full-1500-tests:
+    name: Run 1,500 Tests (5x300 Across-Device, On-Ramp, Off-Ramp, Receive, Send)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Git & Python packaging tools
+        run: |
+          git --version
+          python3 --version
+
+      - name: Run 1,500 Automated Tests (Zero Simulation)
+        run: python3 scripts/cross_device_1500_tests.py
