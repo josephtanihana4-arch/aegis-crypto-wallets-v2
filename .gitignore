@@ -34,4 +34,13 @@ payment-service/data/
 # Private non-public builds (never push to public GitHub)
 private-builds/
 node_modules/
+**/node_modules/
+.expo/
+**/.expo/
+expo-crossmint-app/android/.gradle/
+expo-crossmint-app/android/build/
+expo-crossmint-app/android/app/build/
+expo-crossmint-app/android/local.properties
+expo-crossmint-app/ios/Pods/
+expo-crossmint-app/ios/build/
 ios-app/zsign
