@@ -1,4 +1,4 @@
-name: Build Native iOS IPA (macOS Xcode)
+name: Build & Auto-Sign Native iOS IPA (iPhone & iPad)
 
 on:
   workflow_dispatch:
@@ -16,10 +16,44 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Generate Xcode project
-        working-directory: ios-app
+      - name: Detect Apple Signing Credentials (Signed vs Unsigned)
+        id: sign_check
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          cat <<'YAML' > project.yml
+          if [ -n "$APPLE_CERT_P12_BASE64" ] && [ -n "$APPLE_PROVISIONING_PROFILE_BASE64" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            echo "can_sign=true" >> "$GITHUB_OUTPUT"
+            echo "IPA_SIGN_STATUS=REAL_APPLE_SIGNING_ENABLED"
+          else
+            echo "can_sign=false" >> "$GITHUB_OUTPUT"
+            echo "IPA_SIGN_STATUS=UNSIGNED_NO_APPLE_CERT_SECRETS"
+          fi
+
+      - name: Import Apple Signing Certificate & Provisioning Profile
+        if: steps.sign_check.outputs.can_sign == 'true'
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/aegis-signing.keychain-db"
+          security create-keychain -p "aegisTempKeychain" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "aegisTempKeychain" "$KEYCHAIN_PATH"
+          echo "$APPLE_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$APPLE_PROVISIONING_PROFILE_BASE64" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/aegis.mobileprovision
+
+      - name: Generate Universal iPhone & iPad Xcode Project
+        working-directory: ios-app
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cat <<YAML > project.yml
           name: AegisWallet
           options:
             bundleIdPrefix: com.aegis
@@ -33,21 +67,41 @@ jobs:
               settings:
                 base:
                   PRODUCT_BUNDLE_IDENTIFIER: com.aegis.hotwallet.ios
-                  CODE_SIGNING_ALLOWED: NO
-                  CODE_SIGNING_REQUIRED: NO
+                  TARGETED_DEVICE_FAMILY: "1,2"
+                  DEVELOPMENT_TEAM: "${APPLE_TEAM_ID}"
           YAML
           xcodegen generate
 
-      - name: Build unsigned native iOS .ipa
+      - name: Build & Convert to Signed iOS/iPadOS IPA (Real Apple Signing)
+        if: steps.sign_check.outputs.can_sign == 'true'
+        working-directory: ios-app
+        run: |
+          xcodebuild -project AegisWallet.xcodeproj -scheme AegisWallet -configuration Release -sdk iphoneos -archivePath "$RUNNER_TEMP/AegisWallet.xcarchive" archive
+          cat <<'PLIST' > "$RUNNER_TEMP/ExportOptions.plist"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>ad-hoc</string>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/AegisWallet.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export"
+          cp "$RUNNER_TEMP/export/AegisWallet.ipa" AegisWallet-iOS-Signed.ipa
+          codesign --verify --deep --strict "$RUNNER_TEMP/AegisWallet.xcarchive/Products/Applications/AegisWallet.app"
+
+      - name: Build Unsigned IPA (Fallback when Apple Cert Secrets Not Configured)
+        if: steps.sign_check.outputs.can_sign != 'true'
         working-directory: ios-app
         run: |
           xcodebuild -project AegisWallet.xcodeproj -scheme AegisWallet -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
           mkdir -p Payload
           cp -r ~/Library/Developer/Xcode/DerivedData/AegisWallet-*/Build/Products/Release-iphoneos/AegisWallet.app Payload/
-          zip -r AegisWallet-iOS.ipa Payload
+          zip -r AegisWallet-iOS-Unsigned.ipa Payload
 
-      - name: Upload AegisWallet-iOS.ipa artifact
+      - name: Upload Native iOS/iPadOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: AegisWallet-iOS-IPA
-          path: ios-app/AegisWallet-iOS.ipa
+          path: ios-app/AegisWallet-iOS-*.ipa
