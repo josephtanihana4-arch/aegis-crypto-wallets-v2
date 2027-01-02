@@ -37,3 +37,4 @@ node_modules/
 **/node_modules/
 ios-app/zsign
 paybox-plugin/node_modules/
+solana-fee-earn/node_modules/
